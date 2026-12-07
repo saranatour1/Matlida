@@ -3,7 +3,7 @@ import { convexTest } from 'convex-test'
 import { expect, test, vi } from 'vitest'
 import { api } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 import type { LanguageModelV4Prompt } from '@ai-sdk/provider'
 
 const prompts = vi.hoisted(() => [] as Array<LanguageModelV4Prompt>)
@@ -28,7 +28,7 @@ const setup = async () => {
   const t = convexTest(schema, modules)
   agentTest.register(t)
   const ada = await t.run((ctx) => ctx.db.insert('users', { name: 'Ada' }))
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',

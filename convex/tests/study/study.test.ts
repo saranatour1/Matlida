@@ -6,7 +6,7 @@ import { api } from '../../_generated/api'
 import { nextReview } from '../../components/study/decks'
 import { gradeAnswer } from '../../lib/decide'
 import schema from '../../schema'
-import { modules, registerStudy } from '../../test.setup'
+import { modules, registerStudy, signedInAs } from '../../test.setup'
 import type * as Ai from 'ai'
 import type * as Decide from '../../lib/decide'
 
@@ -33,13 +33,13 @@ const setup = async () => {
     await ctx.db.insert('users', { name: 'Ada' }),
     await ctx.db.insert('users', { name: 'Bob' }),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
     guidelines: '',
   })
-  return { asAda, asBob: t.withIdentity({ subject: bob }), projectId }
+  return { asAda, asBob: await signedInAs(t, bob), projectId }
 }
 
 const NOW = Date.parse('2026-10-22T12:00:00Z')

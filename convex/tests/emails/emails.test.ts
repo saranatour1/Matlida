@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import { languageModel } from '../../lib/ai'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
 vi.mock('../../lib/ai', async () => {
@@ -90,7 +90,7 @@ const setup = async () => {
   const ada = await t.run((ctx) =>
     ctx.db.insert('users', { email: 'ada@example.com' }),
   )
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
@@ -204,9 +204,10 @@ test("someone else's email shows in the lead's chat with a draft, and only you c
 
   const eve = await t.run((ctx) => ctx.db.insert('users', {}))
   await expect(
-    t
-      .withIdentity({ subject: eve })
-      .action(api.api.emails.reply, { emailId: mail._id, text: 'Hi' }),
+    (await signedInAs(t, eve)).action(api.api.emails.reply, {
+      emailId: mail._id,
+      text: 'Hi',
+    }),
   ).rejects.toThrow('Email not found.')
   await asAda.action(api.api.emails.reply, {
     emailId: mail._id,

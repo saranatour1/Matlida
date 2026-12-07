@@ -3,7 +3,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, expect, test, vi } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
-import { modules, registerShopping } from '../../test.setup'
+import { modules, registerShopping, signedInAs } from '../../test.setup'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -66,8 +66,8 @@ const setup = async () => {
   ])
   return {
     t,
-    asAda: t.withIdentity({ subject: ada }),
-    asBob: t.withIdentity({ subject: bob }),
+    asAda: await signedInAs(t, ada),
+    asBob: await signedInAs(t, bob),
   }
 }
 
@@ -168,13 +168,13 @@ test('a watched price posts in the chat once it drops, and a gone item stops the
   const { t } = await setup()
   agentTest.register(t)
   const ada = (await t.run((ctx) => ctx.db.query('users').first()))!._id
-  const projectId = await t
-    .withIdentity({ subject: ada })
-    .mutation(api.api.projects.save, {
-      name: 'Matilda',
-      brief: '',
-      guidelines: '',
-    })
+  const projectId = await (
+    await signedInAs(t, ada)
+  ).mutation(api.api.projects.save, {
+    name: 'Matilda',
+    brief: '',
+    guidelines: '',
+  })
   const prices: Record<string, number> = {
     'gid://shopify/ProductVariant/1': 3500,
     'gid://shopify/ProductVariant/2': 2000,
@@ -235,7 +235,7 @@ test('a watched price posts in the chat once it drops, and a gone item stops the
       }),
     ),
   )
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const status = () =>
     Promise.all(
       watchIds.map(
@@ -259,12 +259,12 @@ test('a watched price posts in the chat once it drops, and a gone item stops the
     await t.action(internal.api.shopping.checkWatch, { userId: ada, id })
   }
   expect(await status()).toEqual(['gone', 'dropped'])
-  const { page } = await t
-    .withIdentity({ subject: ada })
-    .query(api.api.chat.listMessages, {
-      threadId,
-      paginationOpts: { numItems: 10, cursor: null },
-    })
+  const { page } = await (
+    await signedInAs(t, ada)
+  ).query(api.api.chat.listMessages, {
+    threadId,
+    paginationOpts: { numItems: 10, cursor: null },
+  })
   expect(page.map((m) => m.text).sort()).toEqual([
     "_Dripper isn't for sale anymore, so I've stopped watching it._",
     '📉 **Dripper** is down to **20.00 USD**, at or under the 30.00 USD you wanted. Want me to add it to your cart?',

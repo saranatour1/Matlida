@@ -39,6 +39,7 @@ export function getRouter() {
         api={{
           refreshSession: api.auth.refreshSession,
           signOut: api.auth.signOut,
+          isAuthenticated: api.auth.isAuthenticated,
         }}
       >
         {children}
