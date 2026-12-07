@@ -1,6 +1,6 @@
 import { ImageIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { ToolStatus } from '~/components/tool-part'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type ImageToolPart = Extract<
   ChatUIMessage['parts'][number],

@@ -15,8 +15,8 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { Spinner } from '~/components/ui/spinner'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type ChartToolPart = Extract<
   ChatUIMessage['parts'][number],

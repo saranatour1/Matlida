@@ -1,12 +1,12 @@
 import { Link, useParams } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
 import { FileTextIcon, RefreshCwIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { Badge } from '~/components/ui/badge'
 import { Button } from '~/components/ui/button'
 import { CardSkeleton } from '~/components/card-skeleton'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type PageToolPart = Extract<
   ChatUIMessage['parts'][number],

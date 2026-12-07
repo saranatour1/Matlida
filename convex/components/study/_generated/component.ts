@@ -47,7 +47,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       due: FunctionReference<
         "query",
         "internal",
-        { limit: number; userId: string },
+        { limit: number; now: number; userId: string },
         Array<{
           deck: string;
           item: {
@@ -114,7 +114,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       list: FunctionReference<
         "query",
         "internal",
-        { projectId: string; userId: string },
+        { now: number; projectId: string; userId: string },
         Array<{
           deck: {
             _creationTime: number;

@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
-import type * as React from 'react'
 import { FieldDescription, FieldGroup } from '~/components/ui/field'
+import type * as React from 'react'
 
 /** The layout every auth page shares, from shadcn's signup-05 block. */
 export function AuthPage({

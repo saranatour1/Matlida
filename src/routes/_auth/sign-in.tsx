@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useSignInWithEmailPassword } from '@convex-dev/auth/methods/email-password/react'
-import type { FormState } from '~/lib/auth'
 import { api } from '~/lib/api'
 import { AuthPage } from '~/components/auth-page'
 import { FormField } from '~/components/form-field'
@@ -11,6 +10,7 @@ import { useSignInMethods } from '~/hooks/use-sign-in-methods'
 import { FieldError, FieldGroup, FieldSeparator } from '~/components/ui/field'
 import { authErrorMessage, invalid, signInSchema } from '~/lib/auth'
 import { rememberSignInMethod } from '~/components/identify-user'
+import type { FormState } from '~/lib/auth'
 
 export const Route = createFileRoute('/_auth/sign-in')({
   component: SignIn,

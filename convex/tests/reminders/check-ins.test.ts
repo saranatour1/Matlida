@@ -153,6 +153,7 @@ test('with cards due, a review call opens with up to 5 of them', async () => {
       }),
     ),
   })
+  vi.advanceTimersByTime(60_000)
   await run()
   expect(jev).toHaveBeenCalledWith(
     expect.anything(),

@@ -24,7 +24,7 @@ const GAP_MS = 2 * HOUR
  * no call with that assistant or check-in in the last 2 hours. Empty or one.
  */
 const candidates = internalQuery({
-  args: { userId: v.id('users') },
+  args: { userId: v.id('users'), now: v.number() },
   returns: v.array(
     v.object({
       userId: v.id('users'),
@@ -36,8 +36,7 @@ const candidates = internalQuery({
       cardsDue: v.number(),
     }),
   ),
-  handler: async (ctx, { userId }) => {
-    const now = Date.now()
+  handler: async (ctx, { userId, now }) => {
     const recent = await ctx.db
       .query('userActivity')
       .withIndex('by_user', (q) => q.eq('userId', userId))
@@ -64,6 +63,7 @@ const candidates = internalQuery({
       const due = await ctx.runQuery(components.study.decks.due, {
         userId: last.userId,
         limit: 100,
+        now,
       })
       people.push({
         userId: last.userId,
@@ -103,7 +103,11 @@ const call = internalMutation({
       await ctx.db.patch('userActivity', activity._id, { checkInAt: now })
     }
     const cards = review
-      ? await ctx.runQuery(components.study.decks.due, { userId, limit: 5 })
+      ? await ctx.runQuery(components.study.decks.due, {
+          userId,
+          limit: 5,
+          now,
+        })
       : []
     const id = await ctx.db.insert('reminders', {
       ...reminder,
@@ -139,6 +143,7 @@ const run = internalAction({
   handler: async (ctx, { userId }) => {
     const people = await ctx.runQuery(internal.api.checkIns.candidates, {
       userId,
+      now: Date.now(),
     })
     for (const person of people) {
       try {

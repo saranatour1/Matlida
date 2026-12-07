@@ -1,7 +1,7 @@
 import { TimerIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { ToolStatus } from '~/components/tool-part'
 import { useNowSeconds } from '~/hooks/use-now'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type TimerToolPart = Extract<
   ChatUIMessage['parts'][number],

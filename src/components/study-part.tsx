@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { GraduationCapIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { Button } from '~/components/ui/button'
@@ -9,6 +8,7 @@ import { Input } from '~/components/ui/input'
 import { errorMessage } from '~/lib/errors'
 import { attempt } from '~/lib/attempt'
 import { CardSkeleton } from '~/components/card-skeleton'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type StudyToolPart = Extract<
   ChatUIMessage['parts'][number],

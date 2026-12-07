@@ -94,7 +94,9 @@ test('a quiz keeps valid choice questions and turns broken ones into short answe
   expect(count).toBe(3)
   const found = await asAda.query(api.api.study.deck, { id: deckId })
   expect(found?.items.map((i) => i.kind)).toEqual(['choice', 'short', 'short'])
-  expect(await asAda.query(api.api.study.list, { projectId })).toMatchObject([
+  expect(
+    await asAda.query(api.api.study.list, { projectId, now: Date.now() }),
+  ).toMatchObject([
     { deck: { title: 'Spanish basics', format: 'quiz' }, due: 3 },
   ])
 })
@@ -116,9 +118,9 @@ test('grading moves a card out of review, and only you can see or grade it', asy
     asBob.mutation(api.api.study.grade, { id: card._id, grade: 'good' }),
   ).rejects.toThrow('Card not found.')
   await asAda.mutation(api.api.study.grade, { id: card._id, grade: 'good' })
-  expect(await asAda.query(api.api.study.list, { projectId })).toMatchObject([
-    { due: 0 },
-  ])
+  expect(
+    await asAda.query(api.api.study.list, { projectId, now: Date.now() }),
+  ).toMatchObject([{ due: 0 }])
 })
 
 test('Jev grades a short answer, and a wrong one comes back soon', async () => {

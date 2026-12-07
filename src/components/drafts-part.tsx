@@ -1,7 +1,7 @@
 import { PenLineIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { ToolStatus } from '~/components/tool-part'
 import { CopyButton } from '~/components/copy-button'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type DraftsToolPart = Extract<
   ChatUIMessage['parts'][number],

@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useStartPasswordRecovery } from '@convex-dev/auth/methods/email-password/react'
-import type { FormState } from '~/lib/auth'
 import { api } from '~/lib/api'
 import { AuthPage, NoPasswords } from '~/components/auth-page'
 import { FormField } from '~/components/form-field'
@@ -9,6 +8,7 @@ import { Button } from '~/components/ui/button'
 import { useSignInMethods } from '~/hooks/use-sign-in-methods'
 import { FieldError, FieldGroup } from '~/components/ui/field'
 import { authErrorMessage, forgotPasswordSchema, invalid } from '~/lib/auth'
+import type { FormState } from '~/lib/auth'
 
 export const Route = createFileRoute('/_auth/forgot-password')({
   component: ForgotPassword,

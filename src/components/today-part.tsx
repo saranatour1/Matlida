@@ -1,9 +1,9 @@
 import { Link, useParams } from '@tanstack/react-router'
 import { SunIcon } from 'lucide-react'
 import { DateTime } from 'luxon'
+import { ToolStatus } from '~/components/tool-part'
 import type { ChatUIMessage } from '~/components/chat-message'
 import type { ReactNode } from 'react'
-import { ToolStatus } from '~/components/tool-part'
 
 type TodayToolPart = Extract<
   ChatUIMessage['parts'][number],

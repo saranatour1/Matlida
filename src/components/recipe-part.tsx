@@ -2,13 +2,13 @@ import * as React from 'react'
 import { useParams } from '@tanstack/react-router'
 import { useMutation } from 'convex/react'
 import { ChefHatIcon, ClockIcon, MinusIcon, PlusIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
-import type { Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { Button } from '~/components/ui/button'
 import { formatAmount } from '~/lib/amounts'
 import { errorMessage } from '~/lib/errors'
+import type { Id } from '@convex/_generated/dataModel'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type RecipeToolPart = Extract<
   ChatUIMessage['parts'][number],

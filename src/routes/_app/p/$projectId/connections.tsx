@@ -1,12 +1,12 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useQuery } from 'convex/react'
 import { CHANNELS, STATUS_LABELS } from '@convex/lib/channels'
-import type { Channel, ChannelStatus } from '@convex/lib/channels'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { EmailAddress } from '~/components/email-address'
 import { Button } from '~/components/ui/button'
 import { useProject } from '~/hooks/use-project'
+import type { Doc } from '@convex/_generated/dataModel'
+import type { Channel, ChannelStatus } from '@convex/lib/channels'
 
 export const Route = createFileRoute('/_app/p/$projectId/connections')({
   component: Connections,

@@ -1,9 +1,9 @@
 import { useQuery } from 'convex/react'
 import { ClapperboardIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { CardSkeleton } from '~/components/card-skeleton'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type VideoToolPart = Extract<
   ChatUIMessage['parts'][number],

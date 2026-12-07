@@ -1,6 +1,6 @@
 import { TableIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { ToolStatus } from '~/components/tool-part'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type TableToolPart = Extract<
   ChatUIMessage['parts'][number],

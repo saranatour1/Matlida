@@ -7,14 +7,14 @@ import {
   ListChecksIcon,
   XIcon,
 } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
-import type { Doc, Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import { Spinner } from '~/components/ui/spinner'
 import { attempt } from '~/lib/attempt'
 import { CardGone, CardSkeleton } from '~/components/card-skeleton'
 import { trackEvent } from '~/lib/analytics'
+import type { Doc, Id } from '@convex/_generated/dataModel'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type RunPlanPart = Extract<
   ChatUIMessage['parts'][number],

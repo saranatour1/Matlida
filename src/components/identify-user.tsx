@@ -1,7 +1,7 @@
 import { useQuery } from 'convex/react'
-import type { SignInMethod } from '~/lib/analytics'
 import { api } from '~/lib/api'
 import { identifyUser, trackEvent } from '~/lib/analytics'
+import type { SignInMethod } from '~/lib/analytics'
 
 /** Where the sign-in page leaves the method you picked, for the signed_in event. */
 export const SIGN_IN_METHOD_KEY = 'matilda.signInMethod'

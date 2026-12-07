@@ -1,10 +1,10 @@
 import * as React from 'react'
 import { useMutation, useQuery } from 'convex/react'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
 import { errorMessage } from '~/lib/errors'
+import type { Doc } from '@convex/_generated/dataModel'
 
 type Action = { type: 'claim'; handle: string } | { type: 'release' }
 

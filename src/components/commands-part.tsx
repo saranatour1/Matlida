@@ -1,6 +1,6 @@
-import type { ChatUIMessage } from '~/components/chat-message'
 import { Button } from '~/components/ui/button'
 import { commandOf, trackEvent } from '~/lib/analytics'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 /** The commands the assistant can run, as pills that send `/name`. */
 export function CommandsPart({

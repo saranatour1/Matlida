@@ -15,7 +15,6 @@ import {
   MAX_FILE_BYTES,
   attachable,
 } from '@convex/lib/attachments'
-import type { Id } from '@convex/_generated/dataModel'
 
 import {
   DropdownMenu,
@@ -35,6 +34,7 @@ import {
 import { Spinner } from '~/components/ui/spinner'
 import { VoiceButton } from '~/components/voice-button'
 import { useUpload } from '~/hooks/use-upload'
+import type { Id } from '@convex/_generated/dataModel'
 
 /** A file sent with a message, once it's uploaded. */
 export type Attachment = {

@@ -17,7 +17,6 @@ import {
 } from 'lucide-react'
 import { CHANNELS } from '@convex/lib/channels'
 import { MODELS, modelName } from '@convex/lib/models'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { encodeTemplate } from '~/lib/bot-template'
 import { errorMessage } from '~/lib/errors'
@@ -34,6 +33,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
 import { CallHistory } from '~/components/call-history'
 import { TASK_STATUS } from '~/components/task-card'
 import { attempt } from '~/lib/attempt'
+import type { Doc } from '@convex/_generated/dataModel'
 
 /**
  * Convex bills action time by memory used: 64 MB actions at $0.30 per GB-hour

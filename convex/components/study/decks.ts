@@ -107,11 +107,11 @@ export const get = query({
   },
 })
 
-/** A project's decks, newest first, with how many items are due. */
+/** A project's decks, newest first, with how many items are due at `now`. */
 export const list = query({
-  args: { userId: v.string(), projectId: v.string() },
+  args: { userId: v.string(), projectId: v.string(), now: v.number() },
   returns: v.array(v.object({ deck: schema.doc('decks'), due: v.number() })),
-  handler: async (ctx, { userId, projectId }) => {
+  handler: async (ctx, { userId, projectId, now }) => {
     const decks = await ctx.db
       .query('decks')
       .withIndex('by_user_and_project', (q) =>
@@ -119,7 +119,6 @@ export const list = query({
       )
       .order('desc')
       .take(50)
-    const now = Date.now()
     return await Promise.all(
       decks.map(async (deck) => ({
         deck,
@@ -156,15 +155,15 @@ export const grade = mutation({
   },
 })
 
-/** Items due for review across a user's decks, soonest first, with their deck's title. */
+/** Items due for review at `now` across a user's decks, soonest first, with their deck's title. */
 export const due = query({
-  args: { userId: v.string(), limit: v.number() },
+  args: { userId: v.string(), limit: v.number(), now: v.number() },
   returns: v.array(v.object({ item: schema.doc('items'), deck: v.string() })),
-  handler: async (ctx, { userId, limit }) => {
+  handler: async (ctx, { userId, limit, now }) => {
     const items = await ctx.db
       .query('items')
       .withIndex('by_user_and_due', (q) =>
-        q.eq('userId', userId).lte('due', Date.now()),
+        q.eq('userId', userId).lte('due', now),
       )
       .take(Math.min(limit, 100))
     return await Promise.all(

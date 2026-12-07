@@ -1,9 +1,9 @@
 import { MegaphoneIcon } from 'lucide-react'
 import { DateTime } from 'luxon'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { CopyButton } from '~/components/copy-button'
 import { ToolStatus } from '~/components/tool-part'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '~/components/ui/tabs'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type PreviewToolPart = Extract<
   ChatUIMessage['parts'][number],

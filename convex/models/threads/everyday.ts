@@ -106,6 +106,7 @@ export const everydayTools = (project: Doc<'projects'>) => {
         "What's on the user's plate: reminders in the next 24 hours, messages waiting for their OK, tasks waiting or running, emails from the last three days nobody replied to, and lists with things left. In the app it shows as a card, so keep your reply to what matters most.",
       inputSchema: z.object({}),
       execute: async (ctx) => {
+        const now = Date.now()
         const today: {
           reminders: Array<{
             message: string
@@ -124,8 +125,9 @@ export const everydayTools = (project: Doc<'projects'>) => {
           }>
         } = await ctx.runQuery(internal.api.projects.today, {
           projectId: project._id,
+          now,
         })
-        return { ...today, now: Date.now() }
+        return { ...today, now }
       },
     }),
     show_timeline: createTool({

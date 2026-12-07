@@ -4,8 +4,8 @@ import { useQuery } from 'convex/react'
 import { DateTime } from 'luxon'
 import { maskNumber } from '@convex/lib/phone'
 import { formatTranscript } from '@convex/lib/transcript'
-import type { Doc, Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
+import type { Doc, Id } from '@convex/_generated/dataModel'
 
 /** An assistant's recent calls, each opening to its transcript. */
 export function CallHistory({

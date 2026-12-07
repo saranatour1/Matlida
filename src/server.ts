@@ -1,6 +1,6 @@
 import handler, { createServerEntry } from '@tanstack/react-start/server-entry'
-import llms from '../public/llms.txt?raw'
 import { wantsMarkdown } from '~/lib/content-negotiation'
+import llms from '../public/llms.txt?raw'
 
 /** The public pages, for agents that send `Accept: text/markdown`. */
 const MARKDOWN = new Map([

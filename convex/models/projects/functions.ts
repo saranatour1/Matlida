@@ -70,7 +70,7 @@ const DAY = 24 * 60 * 60_000
  * nobody replied to, and lists with things left to do.
  */
 const today = internalQuery({
-  args: { projectId: v.id('projects') },
+  args: { projectId: v.id('projects'), now: v.number() },
   returns: v.object({
     reminders: v.array(
       v.object({
@@ -98,10 +98,9 @@ const today = internalQuery({
       }),
     ),
   }),
-  handler: async (ctx, { projectId }) => {
+  handler: async (ctx, { projectId, now }) => {
     const project = await ctx.db.get('projects', projectId)
     if (!project) throw new Error('No such project.')
-    const now = Date.now()
     const reminders = await ctx.db
       .query('reminders')
       .withIndex('by_project_and_status', (q) =>

@@ -1,6 +1,6 @@
-import type * as React from 'react'
 import { Field, FieldError, FieldLabel } from '~/components/ui/field'
 import { Input } from '~/components/ui/input'
+import type * as React from 'react'
 
 /** A labelled input with its validation messages. */
 export function FormField({

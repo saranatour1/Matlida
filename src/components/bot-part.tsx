@@ -1,7 +1,7 @@
 import { Link, useParams } from '@tanstack/react-router'
-import type { AskBotPart } from '~/components/chat-message'
 import { Markdown } from '~/components/chat-message'
 import { Spinner } from '~/components/ui/spinner'
+import type { AskBotPart } from '~/components/chat-message'
 
 /** The lead handing work to a bot: its task, its reply, and a link to the sub-thread. */
 export function BotPart({ part }: { part: AskBotPart }) {

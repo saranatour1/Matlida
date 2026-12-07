@@ -1,8 +1,6 @@
 import { useMutation } from 'convex/react'
 import { GaugeIcon } from 'lucide-react'
 import { EFFORTS } from '@convex/lib/models'
-import type { Id } from '@convex/_generated/dataModel'
-import type { Effort } from '@convex/lib/models'
 import { api } from '~/lib/api'
 import {
   DropdownMenu,
@@ -16,6 +14,8 @@ import {
 import { InputGroupButton } from '~/components/ui/input-group'
 import { attempt } from '~/lib/attempt'
 import { trackEvent } from '~/lib/analytics'
+import type { Effort } from '@convex/lib/models'
+import type { Id } from '@convex/_generated/dataModel'
 
 /**
  * Picks how hard a chat's replies work: steps, bots asked and the model's

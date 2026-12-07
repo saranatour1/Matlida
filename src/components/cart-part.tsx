@@ -1,12 +1,12 @@
 import { Link, useParams } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { MinusIcon, PlusIcon, ShoppingCartIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { Button } from '~/components/ui/button'
 import { money } from '~/lib/money'
 import { attempt } from '~/lib/attempt'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type CartToolPart = Extract<
   ChatUIMessage['parts'][number],

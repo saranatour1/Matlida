@@ -1,6 +1,6 @@
-import type { Doc } from '@convex/_generated/dataModel'
 import { MetricCard } from '~/components/ui/arc/metric-card/metric-card'
 import { Sparkline } from '~/components/ui/arc/sparkline/sparkline'
+import type { Doc } from '@convex/_generated/dataModel'
 import '~/components/ui/arc/arc.css'
 
 /** A dashboard's headline numbers, with Arc's metric cards and sparklines (uiarc.dev). */

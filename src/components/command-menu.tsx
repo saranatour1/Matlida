@@ -12,7 +12,6 @@ import {
   SettingsIcon,
   SmartphoneIcon,
 } from 'lucide-react'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { BotAvatar, portraitOf } from '~/components/bot-avatar'
 import { Button } from '~/components/ui/button'
@@ -26,6 +25,7 @@ import {
   CommandList,
 } from '~/components/ui/command'
 import { useSidebar } from '~/components/ui/sidebar'
+import type { Doc } from '@convex/_generated/dataModel'
 
 /** Search for assistants and actions. */
 export function CommandMenu({ project }: { project: Doc<'projects'> }) {

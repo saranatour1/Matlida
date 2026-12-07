@@ -4,12 +4,12 @@ import {
   useOauth,
   useSignInWithGoogle,
 } from '@convex-dev/auth/methods/google/react'
-import type { OauthFlowError } from '@convex-dev/auth/methods/google/react'
-import type { AuthMethod } from '@convex/lib/authMethods'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import { Field, FieldError } from '~/components/ui/field'
 import { rememberSignInMethod } from '~/components/identify-user'
+import type { AuthMethod } from '@convex/lib/authMethods'
+import type { OauthFlowError } from '@convex-dev/auth/methods/google/react'
 
 function oauthErrorMessage({ error }: OauthFlowError): string {
   switch (error) {

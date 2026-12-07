@@ -6,15 +6,18 @@ allowBuilds:
 
 # One copy of the AI SDK provider spec, so the Convex AI gateway model and the
 # Agent component share the same LanguageModel type.
-# @ai-sdk/gateway 4.0.116 grows its model-id union until `new Agent(...)` fails
-# to typecheck ("union type that is too complex"). Unpin once that's fixed.
-# `ai` is pinned to 7.0.143 in package.json to match: later 7.0.x imports
-# helpers that provider-utils 5.0.62 doesn't export. Unpin it with these.
+# These match what `ai` 7.1.1 (pinned in package.json) depends on. A newer `ai`
+# can import helpers these don't export, so bump all three together.
+#
+# convex-test is pinned to 0.0.71 in package.json. From 0.0.72 it throws "A
+# mutation cannot cancel itself" when a scheduled function cancels a job with
+# the same ID in another component, and each component's IDs count up from the
+# same number. The call tests hit it: a workflow step has the agent cancel its
+# stream timeout. Unpin once convex-test compares the component too.
 overrides:
   # Dependabot #2: unbounded memory in W3C Baggage parsing, fixed in 2.8.0.
   # @photon-ai/otel (via @spectrum-ts/core) pins OTel exporters that pin 2.7.1.
   # Drop once @photon-ai/otel moves past exporters 0.218.
   '@opentelemetry/core': ^2.8.0
-  '@ai-sdk/provider': 4.0.29
-  '@ai-sdk/provider-utils': 5.0.62
-  '@ai-sdk/gateway': 4.0.110
+  '@ai-sdk/provider': 4.0.40
+  '@ai-sdk/provider-utils': 5.0.88
