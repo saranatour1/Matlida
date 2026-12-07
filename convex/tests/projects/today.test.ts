@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 const NOW = Date.parse('2026-10-21T08:00:00Z')
 const HOUR = 60 * 60_000
@@ -20,13 +20,13 @@ test("today has what's due in a day, what waits for you, and lists with things l
     await ctx.db.insert('users', { email: 'ada@example.com' }),
     await ctx.db.insert('users', { email: 'bob@example.com' }),
   ])
-  const projectId = await t
-    .withIdentity({ subject: ada })
-    .mutation(api.api.projects.save, {
-      name: 'Matilda',
-      brief: '',
-      guidelines: '',
-    })
+  const projectId = await (
+    await signedInAs(t, ada)
+  ).mutation(api.api.projects.save, {
+    name: 'Matilda',
+    brief: '',
+    guidelines: '',
+  })
   await t.run(async (ctx) => {
     const reminder = {
       projectId,

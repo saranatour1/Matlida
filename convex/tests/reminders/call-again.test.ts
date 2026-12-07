@@ -5,7 +5,7 @@ import { api, internal } from '../../_generated/api'
 import { afterMissedCall } from '../../lib/decide'
 import { inDaytime } from '../../models/reminders/functions'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 import type * as Decide from '../../lib/decide'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
@@ -33,7 +33,7 @@ const setup = async () => {
   const ada = await t.run((ctx) =>
     ctx.db.insert('users', { name: 'Ada', timeZone: 'UTC' }),
   )
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',

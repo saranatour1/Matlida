@@ -3,7 +3,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 /** Every call the app made to Photon's API: path, idempotency key and body. */
 const photon: Array<{ path: string; key?: string; body: unknown }> = []
@@ -50,7 +50,7 @@ const setup = async () => {
   const ada = await t.run((ctx) =>
     ctx.db.insert('users', { name: 'Ada', email: 'ada@example.com' }),
   )
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
