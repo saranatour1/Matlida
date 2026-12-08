@@ -474,6 +474,9 @@ const placeCall = async (
   // Audio out: 20 ms of µ-law every 20 ms, speech when there is some, silence otherwise.
   const out: Array<Uint8Array> = []
   let outBytes = 0
+  /** Bytes of speech ever queued and ever sent, so a cut-in knows what they heard. */
+  let queuedBytes = 0
+  let sentBytes = 0
   const silence = new Uint8Array(FRAME).fill(SILENCE)
   const takeFrame = () => {
     if (outBytes === 0) return null
@@ -488,6 +491,7 @@ const placeCall = async (
       else out[0] = chunk.subarray(count)
     }
     outBytes -= at
+    sentBytes += at
     return payload
   }
   const clearOut = () => {
@@ -553,6 +557,10 @@ const placeCall = async (
   let stopReply: (() => void) | undefined
   /** Their next turn began by cutting in, so the assistant's last line is marked cut off. */
   let afterCutOff = false
+  /** The reply's transcript as each piece of its audio was queued. */
+  let marks: Array<{ at: number; text: string }> = []
+  /** What they heard of the reply before they cut in. */
+  let heardOfReply: string | undefined
   let onSpeech = (_samples: Int16Array) => {}
   const hearFrame = (samples: Int16Array) => {
     if (!busy) {
@@ -562,6 +570,11 @@ const placeCall = async (
     }
     const echoing = performance.now() - spokeAt < ECHO_TAIL_MS
     if (cut.push(samples, echoing)) {
+      heardOfReply =
+        marks
+          .filter((mark) => mark.at <= sentBytes)
+          .at(-1)
+          ?.text.trim() ?? ''
       // What's queued stops at once, and so does the rest of the reply.
       clearOut()
       stopReply?.()
@@ -597,7 +610,7 @@ const placeCall = async (
     })
   /**
    * One spoken answer, played as it streams. Returns what was said: when
-   * they cut in, only as far as it got. Nothing is said over them.
+   * they cut in, only what they heard. Nothing is said over them.
    */
   const speak = async (
     input: { text: string } | { audio: string; format: 'wav' },
@@ -608,7 +621,7 @@ const placeCall = async (
     const cutOff = new AbortController()
     const stop = () => cutOff.abort()
     stopReply = stop
-    let soFar = ''
+    marks = []
     try {
       const spoken = await metered(
         ctx,
@@ -617,10 +630,11 @@ const placeCall = async (
           const result = await audioChat(
             { instructions, history, voice: audioVoiceFor(from), ...input },
             (pcm, transcript) => {
-              soFar = transcript
               const mu = toPhone(pcm)
               out.push(mu)
               outBytes += mu.length
+              queuedBytes += mu.length
+              marks.push({ at: queuedBytes, text: transcript })
             },
             AbortSignal.any([
               cutOff.signal,
@@ -642,7 +656,8 @@ const placeCall = async (
       })
       return spoken.transcript
     } catch (error) {
-      if (cutOff.signal.aborted && !over.signal.aborted) return soFar.trim()
+      if (cutOff.signal.aborted && !over.signal.aborted)
+        return heardOfReply ?? ''
       throw error
     } finally {
       if (stopReply === stop) stopReply = undefined
@@ -671,6 +686,12 @@ const placeCall = async (
     // What they said while cutting in becomes the start of their turn.
     const held = cut.take()
     afterCutOff = held.length > 0
+    // They cut in, maybe after the reply was written: the assistant
+    // remembers only what they heard, and that it was cut off.
+    const last = history.at(-1)
+    if (afterCutOff && heardOfReply !== undefined && last?.role === 'assistant')
+      last.content = `${heardOfReply} —`.trim()
+    heardOfReply = undefined
     for (const frame of held) hearFrame(frame)
   }
   const isOver = (them: string) =>
@@ -688,7 +709,7 @@ const placeCall = async (
     })
     history.push({ role: 'assistant', content: opening || say })
     await addLine('them', opening || say)
-    await listen()
+    // Set before listening, so a cut-in held from the opening is answered.
     onSpeech = (samples) => {
       if (over.signal.aborted) return
       busy = true
@@ -772,6 +793,7 @@ const placeCall = async (
         })
       })
     }
+    await listen()
   }
   talk().catch((error: unknown) => {
     console.error(error)
