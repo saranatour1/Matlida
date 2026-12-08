@@ -11,7 +11,7 @@ import {
   VolumeXIcon,
 } from 'lucide-react'
 import { AUDIO_VOICES, audioVoiceName } from '@convex/lib/audio'
-import { LANGUAGES, VOICES, VOICE_NAMES } from '@convex/lib/models'
+import { LANGUAGES, VOICES, VOICE_NAMES, modelName } from '@convex/lib/models'
 import { localTimeZone } from '@convex/lib/time'
 import { api } from '~/lib/api'
 import { BotAvatar } from '~/components/bot-avatar'
@@ -126,6 +126,8 @@ type Reply = {
   said?: Array<string>
   /** How many pieces the captions show. */
   captioned?: number
+  /** The gateway model answering, once the server says. */
+  model?: string
   stopWatching: () => void
 }
 
@@ -134,6 +136,8 @@ type Line = {
   text: string
   /** You talked over this reply before it finished. */
   cutOff?: boolean
+  /** For a reply: the gateway model that answered. */
+  model?: string
 }
 
 /** What an assistant says first when it called you, still loading when the call starts. */
@@ -318,6 +322,7 @@ function useVoiceCall({
         reply.said?.push(piece.text)
         reply.preloading?.set(piece.url, audioFor(piece.url))
       }
+      if (state.model) reply.model = state.model
       if (state.hangUp) reply.hangUp = true
       if (state.error) setError(state.error)
       if (state.done) {
@@ -379,7 +384,7 @@ function useVoiceCall({
     reply.captioned = count
     setLines((l) =>
       first
-        ? [...l, { who: 'them', text }]
+        ? [...l, { who: 'them', text, model: reply.model }]
         : [...l.slice(0, -1), { ...l[l.length - 1], text }],
     )
   }
@@ -1026,7 +1031,14 @@ function Captions({ lines, name }: { lines: Array<Line>; name: string }) {
           className={line.who === 'you' ? 'text-muted-foreground' : ''}
         >
           <span className="font-medium">
-            {line.who === 'you' ? 'You' : name}:
+            {line.who === 'you' ? 'You' : name}
+            {line.model && (
+              <span className="font-normal text-muted-foreground">
+                {' '}
+                · {modelName(line.model)}
+              </span>
+            )}
+            :
           </span>{' '}
           {line.text.length > CAPTION_CHARS
             ? `…${line.text.slice(-CAPTION_CHARS).replace(/^\S*\s/, '')}`

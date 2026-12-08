@@ -437,6 +437,8 @@ const heard = internalMutation({
     promptMessageId: v.string(),
     command: v.optional(v.string()),
     speaker: v.string(),
+    /** The assistant's own model, which answers when a quick answer won't do. */
+    model: v.string(),
     /** Still the call's turn: a newer one hasn't taken over. */
     current: v.boolean(),
   }),
@@ -476,6 +478,7 @@ const heard = internalMutation({
       promptMessageId: posted.promptMessageId,
       command: posted.command,
       speaker: who?.name ?? '',
+      model: who?.model ?? MODELS.chat,
       current,
     }
   },
@@ -590,6 +593,8 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   let textMs: number | undefined
   let firstMs: number | undefined
   let speaking = Promise.resolve()
+  /** Who answers, shown on the call with the first piece: the assistant's model unless routed to a quick answer. */
+  let model = said.model
   const say = (piece: string, name: string) => {
     const text = piece.slice(0, MAX_SPOKEN - spoken)
     if (!text || stop.signal.aborted) return
@@ -619,6 +624,7 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
         key,
         userId,
         piece: { text, ...ready },
+        ...(first ? { model } : {}),
       })
     })
   }
@@ -663,6 +669,7 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     quickness !== null &&
     quickness >= JEV_THRESHOLDS.quickReply
   if (!quick) await early?.drop()
+  if (quick) model = MODELS.quickVoice
   // Kept once Jev answers, even too late to use, so the wait can be tuned.
   const routed = said.command
     ? Promise.resolve(null)
@@ -826,6 +833,7 @@ const fastTurn = async (ctx: ActionCtx, fast: TurnArgs) => {
   const live = (update: {
     heard?: string
     piece?: { text: string; url: string; storageId: Id<'_storage'> }
+    model?: string
     done?: boolean
     hangUp?: boolean
   }) =>
@@ -850,7 +858,8 @@ const fastTurn = async (ctx: ActionCtx, fast: TurnArgs) => {
       await ctx.scheduler.runAfter(AUDIO_TTL_MS, internal.api.calls.forget, {
         storageId,
       })
-      if (firstMs === undefined) {
+      const first = firstMs === undefined
+      if (first) {
         firstMs = Date.now() - fast.startedAt
         await ctx.runMutation(internal.api.calls.setTurn, {
           callId,
@@ -859,7 +868,10 @@ const fastTurn = async (ctx: ActionCtx, fast: TurnArgs) => {
         })
       }
       const url = (await ctx.storage.getUrl(storageId)) ?? ''
-      await live({ piece: { text, url, storageId } })
+      await live({
+        piece: { text, url, storageId },
+        ...(first ? { model: MODELS.audioChat } : {}),
+      })
     })
   }
   let spoken
