@@ -3,6 +3,7 @@ import {
   FRAME,
   downsampler,
   fromMuLaw,
+  interrupter,
   listener,
   readRtp,
   recorder,
@@ -68,6 +69,34 @@ test('the listener hears speech, then a pause, and ignores quiet', () => {
   ear.push(loud)
   ear.push(loud)
   for (let i = 0; i < 50; i++) expect(ear.push(quiet)).toBeNull()
+})
+
+test('cutting in takes a quarter second of talking, and keeps all of it', () => {
+  const quiet = new Int16Array(FRAME)
+  const loud = new Int16Array(FRAME).fill(3000)
+  const cut = interrupter()
+  for (let i = 0; i < 50; i++) expect(cut.push(quiet, true)).toBe(false)
+  // A cough: too short.
+  for (let i = 0; i < 5; i++) expect(cut.push(loud, true)).toBe(false)
+  for (let i = 0; i < 5; i++) cut.push(quiet, true)
+  expect(cut.take()).toEqual([])
+  for (let i = 0; i < 20; i++) cut.push(quiet, true)
+  const hits = Array.from({ length: 20 }, () => cut.push(loud, true))
+  expect(hits.indexOf(true)).toBe(11)
+  expect(hits.filter(Boolean)).toHaveLength(1)
+  for (let i = 0; i < 10; i++) cut.push(quiet, true)
+  // 13 frames from before, the 12 that cut in, then everything after.
+  expect(cut.take()).toHaveLength(13 + 12 + 8 + 10)
+  expect(cut.cutIn()).toBe(false)
+})
+
+test('our own voice echoing back does not cut in, but it does when we are quiet', () => {
+  const echo = new Int16Array(FRAME).fill(800)
+  const cut = interrupter()
+  for (let i = 0; i < 50; i++) expect(cut.push(echo, true)).toBe(false)
+  expect(Array.from({ length: 12 }, () => cut.push(echo, false))).toContain(
+    true,
+  )
 })
 
 test('the recording mixes both sides, a frame at a time', () => {
