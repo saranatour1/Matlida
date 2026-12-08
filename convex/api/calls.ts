@@ -4,6 +4,9 @@ import { callsApi } from '../models/threads/calls'
 export const {
   post,
   forget,
+  fillerFor,
+  keepFiller,
+  recordFiller,
   answer,
   startTurn,
   runTurn,

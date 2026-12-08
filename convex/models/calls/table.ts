@@ -86,6 +86,20 @@ export const callLinesTable = defineTable({
 }).index('by_call', ['callId'])
 
 /**
+ * Short lines voiced once and kept, like the "One moment." a call says while
+ * a reply is on its way, so it plays at once. One per voice and text. The
+ * file sweep and `forgetLive` leave these files alone.
+ */
+export const fillersTable = defineTable({
+  /** The speech model's voice. */
+  voice: v.string(),
+  text: v.string(),
+  storageId: v.id('_storage'),
+})
+  .index('by_voice_and_text', ['voice', 'text'])
+  .index('by_storageId', ['storageId'])
+
+/**
  * A call turn while it happens: what you said, then the reply's pieces as
  * each is voiced, so the browser can play them as they come. Deleted after
  * 10 minutes, with the audio.
