@@ -3,7 +3,7 @@ import { convexTest } from 'convex-test'
 import { expect, test } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 // The call action is scheduled but never runs here: no call is placed.
 test('a call records who placed it, who asked and why, and hangs up on request', async () => {
@@ -13,7 +13,7 @@ test('a call records who placed it, who asked and why, and hangs up on request',
     await ctx.db.insert('users', { name: 'Ada' }),
     await ctx.db.insert('users', { name: 'Bob' }),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
@@ -52,9 +52,7 @@ test('a call records who placed it, who asked and why, and hangs up on request',
   )
 
   await expect(
-    t
-      .withIdentity({ subject: bob })
-      .mutation(api.api.calls.hangUpPhone, { id }),
+    (await signedInAs(t, bob)).mutation(api.api.calls.hangUpPhone, { id }),
   ).rejects.toThrow()
   await asAda.mutation(api.api.calls.hangUpPhone, { id })
   expect(await asAda.query(api.api.calls.phoneState, { id })).toMatchObject({

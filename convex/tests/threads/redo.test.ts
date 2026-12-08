@@ -3,7 +3,7 @@ import { convexTest } from 'convex-test'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { api, components } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 /** Each reply says which one it is, so a redo shows. */
 const replies = vi.hoisted(() => ({ count: 0 }))
@@ -34,7 +34,7 @@ const setup = async () => {
     await ctx.db.insert('users', { name: 'Ada' }),
     await ctx.db.insert('users', { name: 'Bob' }),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
@@ -62,7 +62,7 @@ const setup = async () => {
         paginationOpts: { numItems: 20, cursor: null },
       })
     ).page.map((m) => ({ id: m.id, role: m.role, text: m.text }))
-  const asBob = t.withIdentity({ subject: bob })
+  const asBob = await signedInAs(t, bob)
   return { t, asAda, asBob, projectId, threadId, settle, chat }
 }
 

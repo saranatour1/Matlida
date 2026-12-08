@@ -18,7 +18,6 @@ function oauthErrorMessage({ error }: OauthFlowError): string {
     case 'EXPIRED':
     case 'INVALID_FLOW':
       return 'That sign-in took too long. Try again.'
-    case 'REJECTED':
     case 'OTHER_ERROR':
       return 'Something went wrong. Try again.'
   }

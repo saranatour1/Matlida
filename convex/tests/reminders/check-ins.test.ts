@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, components, internal } from '../../_generated/api'
 import { afterMissedCall, shouldCallNow } from '../../lib/decide'
 import schema from '../../schema'
-import { modules, registerStudy } from '../../test.setup'
+import { modules, registerStudy, signedInAs } from '../../test.setup'
 import type * as Decide from '../../lib/decide'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
@@ -41,7 +41,7 @@ const setup = async (user: { checkIns?: boolean } = {}) => {
   const ada = await t.run((ctx) =>
     ctx.db.insert('users', { name: 'Ada', timeZone: 'UTC', ...user }),
   )
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',

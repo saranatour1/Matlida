@@ -5,7 +5,7 @@ export const {
   refreshSession,
   isAuthenticated,
   signUpWithEmailPassword,
-  completeSignUp,
+  completeSignUpWithEmailPassword,
   signInWithEmailPassword,
   startPasswordRecovery,
   checkPasswordRecovery,

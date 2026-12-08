@@ -24,7 +24,7 @@ kill_tree() {
 }
 
 set_env() {
-  # Names only: the values include the signing key.
+  # Names only: some values are secrets.
   have=$(convex env list | cut -d= -f1)
   setv() { echo "$have" | grep -qx "$1" || convex env set "$1" "$2" >/dev/null; }
   setv SITE_URL "$URL"
@@ -34,15 +34,6 @@ set_env() {
   for k in AUTH_GOOGLE_CLIENT_ID AUTH_GOOGLE_CLIENT_SECRET AUTH_GITHUB_CLIENT_ID AUTH_GITHUB_CLIENT_SECRET; do
     setv "$k" verify-dummy
   done
-  if ! echo "$have" | grep -qx AUTH_PRIVATE_KEY; then
-    keys=$(node -e '
-      const c = require("node:crypto")
-      const { publicKey, privateKey } = c.generateKeyPairSync("rsa", { modulusLength: 2048 })
-      console.log(Buffer.from(privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64"))
-      console.log(JSON.stringify({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: c.randomUUID(), alg: "RS256", use: "sig" }] }))')
-    convex env set AUTH_PRIVATE_KEY "$(echo "$keys" | sed -n 1p)" >/dev/null
-    convex env set AUTH_JWKS "$(echo "$keys" | sed -n 2p)" >/dev/null
-  fi
 }
 
 launch() {
