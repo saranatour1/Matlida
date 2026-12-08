@@ -54,6 +54,7 @@ import type * as lib_everyday from "../lib/everyday.js";
 import type * as lib_flags from "../lib/flags.js";
 import type * as lib_functions from "../lib/functions.js";
 import type * as lib_handles from "../lib/handles.js";
+import type * as lib_hedged from "../lib/hedged.js";
 import type * as lib_limits from "../lib/limits.js";
 import type * as lib_mail from "../lib/mail.js";
 import type * as lib_models from "../lib/models.js";
@@ -189,6 +190,7 @@ declare const fullApi: ApiFromModules<{
   "lib/flags": typeof lib_flags;
   "lib/functions": typeof lib_functions;
   "lib/handles": typeof lib_handles;
+  "lib/hedged": typeof lib_hedged;
   "lib/limits": typeof lib_limits;
   "lib/mail": typeof lib_mail;
   "lib/models": typeof lib_models;
