@@ -113,9 +113,9 @@ type Speech = Awaited<ReturnType<typeof synthesize>>
 /**
  * Past this, a reply's first piece is voiced a second time and whichever
  * comes back first plays: the speech model's time for one sentence ranges
- * from half a second to nearly two.
+ * from half a second to nearly two. At 0.7 s it went twice on most turns.
  */
-const SPEECH_AGAIN_MS = 700
+const SPEECH_AGAIN_MS = 1000
 
 /** `start()`, and once more if the first hasn't answered within `ms`; the first to answer wins. */
 const hedged = async <T>(start: () => Promise<T>, ms: number) => {

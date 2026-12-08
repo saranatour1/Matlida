@@ -169,7 +169,7 @@ test('a first piece slow to voice is voiced again, and the first answer plays', 
   vi.mocked(generateSpeech).mockClear()
   const speak = vi.mocked(generateSpeech).getMockImplementation()
   let tries = 0
-  // The first try at the first piece never answers; the second, 0.7 s later, does.
+  // The first try at the first piece never answers; the second, 1 s later, does.
   vi.mocked(generateSpeech).mockImplementation((options) =>
     options.text === 'Sure, talk soon.' && tries++ === 0
       ? new Promise(() => undefined)
