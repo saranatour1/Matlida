@@ -180,14 +180,19 @@ function useVoiceCall({
       const { next, event } = hear(state, {
         level: data.level,
         now,
-        replying: s.reply !== undefined && !s.reply.paused,
+        // Only while audio plays: while it thinks, you're heard as usual.
+        replying: s.reply?.playing !== undefined,
         paused: s.reply?.paused !== undefined,
         // How loud the assistant is playing, so its voice through speakers doesn't count as you.
         echo: rmsOf(s.output),
       })
       state = next
       if (state.heardAt === null) dropBefore(clip, now - WAITING_MS)
-      if (event === 'hearing') setStatus('hearing')
+      if (event === 'hearing') {
+        // Talking while it thinks holds the reply, so it can't start over you.
+        if (s.reply) pause(s)
+        setStatus('hearing')
+      }
       if (event === 'pause') {
         pause(s)
         setStatus('hearing')
