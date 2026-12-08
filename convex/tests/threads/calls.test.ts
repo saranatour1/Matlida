@@ -7,6 +7,7 @@ import { languageModel } from '../../lib/ai'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
 import { modules, signedInAs } from '../../test.setup'
+import { needsNoTools } from '../../lib/decide'
 import type { FunctionArgs } from 'convex/server'
 import type * as Ai from 'ai'
 import type * as Decide from '../../lib/decide'
@@ -279,6 +280,43 @@ test('what needs no tools gets a quick answer, and the rest goes to the assistan
   ])
 })
 
+test('a slow routing answer goes to the assistant, and is kept as too slow', async () => {
+  const { t, asAda, projectId, clip, talk } = await setup()
+  heard.text = 'How are you?'
+  vi.mocked(needsNoTools).mockImplementationOnce(
+    () =>
+      new Promise((resolve) =>
+        setTimeout(() => resolve({ quick: 0.99, cost: 0 }), 1500),
+      ),
+  )
+  const turn = await talk(asAda, { projectId, storageId: await clip() })
+
+  expect(
+    await t.run((ctx) =>
+      ctx.db
+        .query('judgments')
+        .withIndex('by_kind', (q) => q.eq('kind', 'voice_route'))
+        .take(10),
+    ),
+  ).toMatchObject([{ scores: { quick: 0.99 }, outcome: 'too_slow' }])
+  const usage = await t.run((ctx) =>
+    ctx.db
+      .query('usage')
+      .withIndex('by_thread', (q) => q.eq('threadId', turn.threadId))
+      .take(50),
+  )
+  expect(usage.filter((u) => u.kind === 'reply').map((u) => u.model)).toEqual([
+    'anthropic/claude-sonnet-5',
+  ])
+  const lines = await asAda.query(api.api.calls.transcript, {
+    id: turn.callId,
+  })
+  expect(lines.at(-1)).toMatchObject({
+    who: 'them',
+    queueMs: expect.any(Number),
+  })
+})
+
 test('silence gets no reply', async () => {
   heard.text = ''
   const { asAda, projectId, clip, talk } = await setup()
@@ -480,7 +518,7 @@ test('a call keeps every line from its first turn, for you only', async () => {
   expect(text).toContain('Call with Matilda')
   expect(text).toMatch(/\] You: Hello Matilda/)
   expect(text).toMatch(
-    /\] Matilda, heard in \d+\.\d s, first text in \d+\.\d s, first words in \d+\.\d s, all of it in \d+\.\d s: Sure, talk soon\./,
+    /\] Matilda, started in \d+\.\d s, heard in \d+\.\d s, first text in \d+\.\d s, first words in \d+\.\d s, all of it in \d+\.\d s: Sure, talk soon\./,
   )
 
   await expect(
