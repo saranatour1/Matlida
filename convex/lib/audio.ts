@@ -84,6 +84,15 @@ export const streamedJson = async function* (body: ReadableStream<Uint8Array>) {
   }
 }
 
+/** `bytes` as base64, for a `data:` URL. */
+export const bytesToBase64 = (bytes: Uint8Array) => {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  }
+  return btoa(binary)
+}
+
 export const base64ToBytes = (base64: string) => {
   const binary = atob(base64)
   const bytes = new Uint8Array(binary.length)

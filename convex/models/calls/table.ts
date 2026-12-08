@@ -115,8 +115,10 @@ export const liveTurnsTable = defineTable({
   pieces: v.array(
     v.object({
       text: v.string(),
+      /** A file's URL, or the audio itself as a `data:` URL. */
       url: v.string(),
-      storageId: v.id('_storage'),
+      /** Unset when the audio is in `url`. */
+      storageId: v.optional(v.id('_storage')),
     }),
   ),
   done: v.boolean(),
