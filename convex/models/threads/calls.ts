@@ -1,3 +1,4 @@
+import { getAuthUserId } from '@convex-dev/auth/server'
 import { zid } from 'convex-helpers/server/zod4'
 import { literals } from 'convex-helpers/validators'
 import { ConvexError, v } from 'convex/values'
@@ -5,6 +6,7 @@ import { z } from 'zod'
 import { generateSpeech } from 'ai'
 import { internal } from '../../_generated/api'
 import {
+  httpAction,
   internalAction,
   internalMutation,
   internalQuery,
@@ -24,15 +26,10 @@ import {
   OPEN_CALL,
   saidGoodbye,
 } from '../../lib/decide'
-import { zAuthedAction, zAuthedMutation } from '../../lib/functions'
+import { zAuthedAction } from '../../lib/functions'
 import { LANGUAGES, MODELS, VOICES, voiceFor } from '../../lib/models'
 import { takePieces } from '../../lib/sentences'
-import {
-  addCallLine,
-  hangUpScore,
-  quickScore,
-  updateLiveTurn,
-} from '../calls/functions'
+import { addCallLine, hangUpScore, quickScore } from '../calls/functions'
 import { getOwnedCall } from '../calls/queries'
 import { turnStatus } from '../calls/table'
 import { getOwnedProject } from '../projects/queries'
@@ -41,7 +38,6 @@ import {
   postMessage,
   runReply,
   saveReply,
-  takeClip,
   transcribeBytes,
   zTimeZone,
 } from './chat'
@@ -120,10 +116,7 @@ type Speech = { uint8Array: Uint8Array; mediaType: string }
  */
 const SPEECH_AGAIN_MS = 1000
 
-/** A first piece up to this size goes in the live turn itself, so it plays without a trip to file storage. */
-const INLINE_MAX_BYTES = 256 * 1024
-
-/** `audio` as a `data:` URL, to put in the live turn. */
+/** `audio` as a `data:` URL, sent with the reply so it plays without a trip to file storage. */
 const inline = (audio: Speech) => ({
   url: `data:${audio.mediaType};base64,${bytesToBase64(audio.uint8Array)}`,
 })
@@ -237,8 +230,7 @@ const turnArgs = {
   botId: v.optional(v.id('bots')),
   threadId: v.string(),
   callId: v.id('calls'),
-  storageId: v.id('_storage'),
-  /** The live turn the browser watches. */
+  /** The turn's key: it's the call's current turn while the call's `turn.key` is this. */
   liveKey: v.string(),
   /** When the turn started, for how long the reply took. */
   startedAt: v.number(),
@@ -251,36 +243,45 @@ const turnArgs = {
 }
 type TurnArgs = ObjectType<typeof turnArgs>
 
+/** A call turn as the browser sends it, with the clip, to `/call/turn`. */
+export const turnInput = z.object({
+  projectId: zid('projects'),
+  botId: zid('bots').optional(),
+  timeZone: zTimeZone.optional(),
+  /** The call, from its first turn or `calls.answer`. Unset starts one. */
+  callId: zid('calls').optional(),
+  /** You talked over the last reply, so it's marked cut off. */
+  interrupted: z.boolean().optional(),
+  /** The turn's key, made by the browser. */
+  liveKey: z.string().min(8).max(64),
+  /** A voice picked in the call's settings, instead of the assistant's own. */
+  voice: z.enum(VOICES).optional(),
+  /** The same, for the live answer, whose model has its own voices. */
+  audioVoice: z.enum(AUDIO_VOICES).optional(),
+  /** The language to hear and speak, as an ISO 639-1 code. Unset means whatever you speak. */
+  language: z
+    .enum(Object.keys(LANGUAGES) as [Language, ...Array<Language>])
+    .optional(),
+})
+
 /**
- * One turn of a call, from the browser once you stop talking: records it as
- * the call's current turn and schedules `answerTurn`, straight away. A turn
- * still running on the call is cancelled first, so only one ever runs and a
- * reply you talked over stops instead of finishing unheard. The browser
- * watches the live turn `liveKey` for the reply's pieces.
+ * Starts one turn of a call: records it as the call's current turn, so a
+ * turn still running stops at its next `isCurrent` check and a reply you
+ * talked over stops instead of finishing unheard. Starts the call when
+ * there's none yet.
  */
-const startTurn = zAuthedMutation({
+const beginTurn = internalMutation({
   args: {
-    projectId: zid('projects'),
-    botId: zid('bots').optional(),
-    storageId: zid('_storage'),
-    timeZone: zTimeZone.optional(),
-    /** The call, from its first turn or `calls.answer`. Unset starts one. */
-    callId: zid('calls').optional(),
-    /** You talked over the last reply, so it's marked cut off. */
-    interrupted: z.boolean().optional(),
-    /** The live turn to fill: made by the browser so it can watch from the start. */
-    liveKey: z.string().min(8).max(64),
-    /** A voice picked in the call's settings, instead of the assistant's own. */
-    voice: z.enum(VOICES).optional(),
-    /** The same, for the live answer, whose model has its own voices. */
-    audioVoice: z.enum(AUDIO_VOICES).optional(),
-    /** The language to hear and speak, as an ISO 639-1 code. Unset means whatever you speak. */
-    language: z
-      .enum(Object.keys(LANGUAGES) as [Language, ...Array<Language>])
-      .optional(),
+    userId: v.id('users'),
+    projectId: v.id('projects'),
+    botId: v.optional(v.id('bots')),
+    callId: v.optional(v.id('calls')),
+    liveKey: v.string(),
+    voice: v.optional(literals(...VOICES)),
   },
-  handler: async (ctx, { callId: given, ...turn }) => {
-    const project = await getOwnedProject(ctx, ctx.userId, turn.projectId)
+  returns: v.object({ callId: v.id('calls'), threadId: v.string() }),
+  handler: async (ctx, { userId, callId: given, ...turn }) => {
+    const project = await getOwnedProject(ctx, userId, turn.projectId)
     const bot = turn.botId ? await ctx.db.get('bots', turn.botId) : null
     if (turn.botId && bot?.projectId !== project._id) {
       throw new ConvexError('Assistant not found.')
@@ -297,45 +298,18 @@ const startTurn = zAuthedMutation({
       .first()
     if (!kept) {
       await ctx.scheduler.runAfter(0, internal.api.calls.recordFiller, {
-        userId: ctx.userId,
+        userId,
         voice,
       })
     }
-    let callId = given
-    if (callId) {
-      const call = await getOwnedCall(ctx, ctx.userId, callId)
-      if (call.turn && RUNNING.has(call.turn.status)) {
-        // One already running stops itself at its next `isCurrent` check.
-        const job =
-          call.turn.job &&
-          (await ctx.db.system.get('_scheduled_functions', call.turn.job))
-        if (job && job.state.kind === 'pending') {
-          await ctx.scheduler.cancel(job._id)
-        }
-        await updateLiveTurn(ctx, {
-          key: call.turn.key,
-          userId: ctx.userId,
-          done: true,
-        })
-      }
-    } else {
-      callId = await ctx.db.insert('calls', {
+    const callId =
+      given ??
+      (await ctx.db.insert('calls', {
         projectId: project._id,
         botId: bot?._id,
         threadId,
-      })
-    }
-    await updateLiveTurn(ctx, { key: turn.liveKey, userId: ctx.userId })
-    await ctx.scheduler.runAfter(AUDIO_TTL_MS, internal.api.calls.forgetLive, {
-      key: turn.liveKey,
-    })
-    const job = await ctx.scheduler.runAfter(0, internal.api.calls.answerTurn, {
-      ...turn,
-      userId: ctx.userId,
-      threadId,
-      callId,
-      startedAt: Date.now(),
-    })
+      }))
+    if (given) await getOwnedCall(ctx, userId, given)
     await ctx.scheduler.runAfter(
       TURN_LIMIT_MS,
       internal.api.calls.turnFinished,
@@ -346,34 +320,137 @@ const startTurn = zAuthedMutation({
       },
     )
     await ctx.db.patch('calls', callId, {
-      turn: { key: turn.liveKey, job, status: 'hearing' },
+      turn: { key: turn.liveKey, status: 'hearing' },
     })
     return { callId, threadId }
   },
 })
 
+/** What a turn tells the browser as it goes, one JSON line each. */
+export type TurnEvent =
+  | { type: 'turn'; callId: Id<'calls'>; threadId: string }
+  | { type: 'heard'; text: string }
+  /** A piece of the reply to play: its words, and its audio by URL. The first names the model answering. */
+  | { type: 'piece'; text: string; url: string; model?: string }
+  | { type: 'done'; hangUp?: boolean; error?: string }
+
+type Send = (event: TurnEvent) => Promise<void>
+
 /**
- * Answers a call turn. However it ends,
- * `turnFinished` closes it, so the browser never waits on a turn that died.
+ * Answers a call turn from its WAV clip, sending what it hears and the
+ * spoken reply to `send` as they come. However it ends, `turnFinished`
+ * closes it, and `send` gets `done`.
  */
-const answerTurn = internalAction({
-  args: turnArgs,
-  returns: v.null(),
-  handler: async (ctx, turn) => {
-    const finished = { callId: turn.callId, liveKey: turn.liveKey }
-    try {
-      await replyTo(ctx, turn)
-    } catch (error) {
-      await ctx.runMutation(internal.api.calls.turnFinished, {
-        ...finished,
-        error: error instanceof Error ? error.message : String(error),
-      })
-      throw error
-    }
+const answerTurn = async (
+  ctx: ActionCtx,
+  turn: TurnArgs,
+  clip: Uint8Array,
+  send: Send,
+) => {
+  const finished = { callId: turn.callId, liveKey: turn.liveKey }
+  try {
+    const hangUp = await replyTo(ctx, turn, clip, send)
     await ctx.runMutation(internal.api.calls.turnFinished, finished)
-    return null
-  },
+    await send({ type: 'done', ...(hangUp ? { hangUp } : {}) })
+  } catch (error) {
+    console.error('call turn failed', error)
+    await ctx.runMutation(internal.api.calls.turnFinished, {
+      ...finished,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    await send({
+      type: 'done',
+      error:
+        error instanceof ConvexError
+          ? String(error.data)
+          : "Couldn't reach the assistant. Try again.",
+    })
+  }
+}
+
+/** The browser posts from the app's own origin, with its token instead of cookies. */
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'POST',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+  'Access-Control-Max-Age': '86400',
+}
+
+const refuse = (status: number, message: string) =>
+  new Response(message, { status, headers: CORS })
+
+/**
+ * POST /call/turn: one turn of a call, straight from the browser. The body
+ * is the WAV clip, `?turn=` the rest as JSON (`turnInput`). The answer
+ * streams back as JSON lines (`TurnEvent`): what was heard, then each spoken
+ * piece as it's ready, then done. Nothing waits on file storage, the
+ * scheduler or a subscription.
+ */
+const callTurn = httpAction(async (ctx, request) => {
+  const startedAt = Date.now()
+  type AuthCtx = Parameters<typeof getAuthUserId>[0]
+  const userId = await getAuthUserId({
+    auth: ctx.auth,
+    runQuery: ctx.runQuery as AuthCtx['runQuery'],
+  })
+  if (!userId) return refuse(401, 'Sign in first.')
+  let input
+  try {
+    input = turnInput.parse(
+      JSON.parse(new URL(request.url).searchParams.get('turn') ?? ''),
+    )
+  } catch {
+    return refuse(400, 'That turn doesn’t look right.')
+  }
+  const clip = new Uint8Array(await request.arrayBuffer())
+  if (!clip.length) return refuse(400, 'The recording was empty.')
+  if (clip.length > 10 * 1024 * 1024) {
+    return refuse(413, 'Recordings can be at most 10 MB.')
+  }
+  let started
+  try {
+    started = await ctx.runMutation(internal.api.calls.beginTurn, {
+      userId,
+      projectId: input.projectId,
+      botId: input.botId,
+      callId: input.callId,
+      liveKey: input.liveKey,
+      voice: input.voice,
+    })
+  } catch (error) {
+    return refuse(
+      403,
+      error instanceof ConvexError ? String(error.data) : 'Call not found.',
+    )
+  }
+  const { readable, writable } = new TransformStream<Uint8Array>()
+  const writer = writable.getWriter()
+  const encoder = new TextEncoder()
+  // Once you hang up or talk over it, the browser stops reading: the turn
+  // stops itself when a newer one takes over, and its lines are kept.
+  const send = (event: TurnEvent) =>
+    writer
+      .write(encoder.encode(`${JSON.stringify(event)}\n`))
+      .catch(() => undefined)
+  const answering = (async () => {
+    await send({ type: 'turn', ...started })
+    await answerTurn(
+      ctx,
+      { ...input, ...started, userId, startedAt },
+      clip,
+      send,
+    )
+    await writer.close().catch(() => undefined)
+  })()
+  answering.catch((error: unknown) => console.error('call turn', error))
+  return new Response(readable, {
+    headers: { ...CORS, 'Content-Type': 'application/x-ndjson' },
+  })
 })
+
+const callTurnOptions = httpAction(() =>
+  Promise.resolve(new Response(null, { status: 204, headers: CORS })),
+)
 
 /**
  * Past this, a turn's clip is sent to be transcribed a second time and the
@@ -382,7 +459,12 @@ const answerTurn = internalAction({
 const HEAR_AGAIN_MS = 1500
 
 /** What the turn's clip says. When nothing, the live turn is closed and the result is empty. */
-const hearTurn = async (ctx: ActionCtx, turn: TurnArgs, clip: Uint8Array) => {
+const hearTurn = async (
+  ctx: ActionCtx,
+  turn: TurnArgs,
+  clip: Uint8Array,
+  send: Send,
+) => {
   const heard = await hedged(
     () =>
       transcribeBytes(
@@ -393,14 +475,7 @@ const hearTurn = async (ctx: ActionCtx, turn: TurnArgs, clip: Uint8Array) => {
       ),
     HEAR_AGAIN_MS,
   )
-  if (!heard.text) {
-    await ctx.runMutation(internal.api.calls.updateLive, {
-      key: turn.liveKey,
-      userId: turn.userId,
-      heard: '',
-      done: true,
-    })
-  }
+  await send({ type: 'heard', text: heard.text })
   return { text: heard.text, aiCost: gatewayCost(heard.providerMetadata) }
 }
 
@@ -419,7 +494,7 @@ const within = async <T>(promise: Promise<T>, ms: number) => {
 
 /**
  * Everything a heard turn saves, in one write: the message in the chat, the
- * call's line, what listening cost, the live turn, and the call's status.
+ * call's line, what listening cost, and the call's status.
  */
 const heard = internalMutation({
   args: {
@@ -467,11 +542,6 @@ const heard = internalMutation({
       aiCost: turn.aiCost,
       inputTokens: 0,
       outputTokens: 0,
-    })
-    await updateLiveTurn(ctx, {
-      key: turn.liveKey,
-      userId: turn.userId,
-      heard: turn.text,
     })
     const current = await setStatus(ctx, turn.callId, turn.liveKey, 'thinking')
     return {
@@ -560,10 +630,14 @@ const PIECE_BYTES = PCM_RATE * 2 * 2
  * it will do: then it plays, or it's dropped for the assistant, who answers
  * with its tools and is voiced sentence by sentence.
  */
-const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
+const replyTo = async (
+  ctx: ActionCtx,
+  turn: TurnArgs,
+  clip: Uint8Array,
+  send: Send,
+) => {
   const { userId, callId, liveKey: key } = turn
   const queueMs = Date.now() - turn.startedAt
-  const clip = await takeClip(ctx, turn.storageId)
   const stop = new AbortController()
   const live = startHeld((onAudio) => {
     const held = new AbortController()
@@ -590,7 +664,7 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   // Read while it's still hearing you, so deciding how to answer starts as soon as your words are in.
   const earlier = ctx.runQuery(internal.api.calls.conversation, { callId })
   earlier.catch(() => undefined)
-  const words = await hearTurn(ctx, turn, clip).catch(
+  const words = await hearTurn(ctx, turn, clip, send).catch(
     async (error: unknown) => {
       await live.drop()
       throw error
@@ -598,7 +672,7 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   )
   if (!words.text) {
     await live.drop()
-    return null
+    return false
   }
   const heardMs = Date.now() - turn.startedAt
   const conversation = [
@@ -645,10 +719,6 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     speaking = speaking.then(async () => {
       const spokenAudio = await audio
       if (!(await current())) return
-      const ready =
-        first && spokenAudio.uint8Array.length <= INLINE_MAX_BYTES
-          ? inline(spokenAudio)
-          : await store(ctx, spokenAudio)
       if (firstMs === undefined) {
         firstMs = Date.now() - turn.startedAt
         await ctx.runMutation(internal.api.calls.setTurn, {
@@ -657,10 +727,10 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
           status: 'speaking',
         })
       }
-      await ctx.runMutation(internal.api.calls.updateLive, {
-        key,
-        userId,
-        piece: { text, ...ready },
+      await send({
+        type: 'piece',
+        text,
+        ...inline(spokenAudio),
         ...(first ? { model } : {}),
       })
     })
@@ -727,7 +797,7 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   if (!said.current || !(await current())) {
     await live.drop()
     await routed
-    return null
+    return false
   }
   let text = ''
   let hangUp = false
@@ -738,11 +808,7 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     speaking = speaking.then(async () => {
       const kept = await ready.catch(() => null)
       if (!kept || !(await current())) return
-      await ctx.runMutation(internal.api.calls.updateLive, {
-        key,
-        userId,
-        piece: { text: FILLER, ...kept },
-      })
+      await send({ type: 'piece', text: FILLER, url: kept.url })
     })
   }
   const holding = quick
@@ -820,12 +886,6 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   } finally {
     clearTimeout(holding)
     await speaking.catch(() => undefined)
-    await ctx.runMutation(internal.api.calls.updateLive, {
-      key,
-      userId,
-      done: true,
-      ...(hangUp && !stop.signal.aborted ? { hangUp: true } : {}),
-    })
     if (text.trim() && !stop.signal.aborted) {
       await ctx.runMutation(internal.api.calls.addLine, {
         callId,
@@ -843,11 +903,11 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     // Waited on last: a late routing score shouldn't hold up the turn.
     await routed
   }
+  return hangUp && !stop.signal.aborted
 }
 
 /**
- * When a turn ends, with `error` when it failed: its live turn is closed, so
- * the browser never waits on a turn that died, and the call's status says how
+ * When a turn ends, with `error` when it failed: the call's status says how
  * it went, unless a newer turn took over. Also run when a turn's time is up,
  * which only fails one still running.
  */
@@ -860,18 +920,8 @@ const turnFinished = internalMutation({
   returns: v.null(),
   handler: async (ctx, { callId, liveKey, error }) => {
     const call = await ctx.db.get('calls', callId)
-    if (call?.turn?.key === liveKey && !RUNNING.has(call.turn.status)) {
+    if (call?.turn?.key !== liveKey || !RUNNING.has(call.turn.status)) {
       return null
-    }
-    const live = await ctx.db
-      .query('liveTurns')
-      .withIndex('by_key', (q) => q.eq('key', liveKey))
-      .unique()
-    if (live && !live.done) {
-      await ctx.db.patch('liveTurns', live._id, {
-        done: true,
-        ...(error ? { error: "Couldn't reach the assistant. Try again." } : {}),
-      })
     }
     await setStatus(
       ctx,
@@ -941,10 +991,11 @@ export const callsApi = {
   keepFiller,
   recordFiller,
   answer,
-  startTurn,
-  answerTurn,
+  beginTurn,
   heard,
   setTurn,
   isCurrent,
   turnFinished,
 }
+
+export const callRoutes = { callTurn, callTurnOptions }

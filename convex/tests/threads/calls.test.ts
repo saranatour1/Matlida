@@ -9,11 +9,12 @@ import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
 import { modules, signedInAs } from '../../test.setup'
 import { needsNoTools } from '../../lib/decide'
-import type { FunctionArgs } from 'convex/server'
 import type * as Ai from 'ai'
 import type * as Decide from '../../lib/decide'
 import type * as Server from 'convex/server'
 import type { Id } from '../../lib/ctx'
+import type { TurnEvent, turnInput } from '../../models/threads/calls'
+import type { z } from 'zod'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
 vi.mock('../../lib/ai', async () => {
@@ -89,10 +90,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-type TalkArgs = Omit<
-  FunctionArgs<typeof api.api.calls.startTurn>,
-  'liveKey'
-> & { liveKey?: string }
+type TalkArgs = Omit<z.input<typeof turnInput>, 'liveKey'> & {
+  liveKey?: string
+}
 
 const setup = async () => {
   const t = convexTest(schema, modules)
@@ -109,36 +109,48 @@ const setup = async () => {
     guidelines: '',
   })
   /**
-   * One call turn, as the browser starts it, run to the end: it runs on
-   * real timers, so the 10-minute cleanups never fire here.
+   * One call turn, as the browser sends it: the clip posted to `/call/turn`,
+   * the reply read back to the end. `live` is the turn as the browser saw it.
    */
   const talk = async (
     as: typeof asAda,
     { liveKey = crypto.randomUUID(), ...turn }: TalkArgs,
   ) => {
-    const started = await as.mutation(api.api.calls.startTurn, {
-      ...turn,
-      liveKey,
+    const query = encodeURIComponent(JSON.stringify({ ...turn, liveKey }))
+    const response = await as.fetch(`/call/turn?turn=${query}`, {
+      method: 'POST',
+      body: new Uint8Array([82, 73, 70, 70]),
     })
-    for (let i = 0; i < 300; i++) {
-      await t.finishInProgressScheduledFunctions()
-      const call = await t.run((ctx) => ctx.db.get('calls', started.callId))
-      if (call?.turn?.key !== liveKey) break
-      if (!['hearing', 'thinking', 'speaking'].includes(call.turn.status)) break
-      await new Promise((resolve) => setTimeout(resolve, 10))
+    if (!response.ok) throw new Error(await response.text())
+    const events = (await response.text())
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as TurnEvent)
+    const started = events.find((e) => e.type === 'turn')
+    if (!started) throw new Error('The turn never started.')
+    const pieces = events.flatMap((e) => (e.type === 'piece' ? [e] : []))
+    const done = events.find((e) => e.type === 'done')
+    // Lets the call's filler, scheduled ahead, finish.
+    await t.finishInProgressScheduledFunctions()
+    return {
+      callId: started.callId,
+      threadId: started.threadId,
+      liveKey,
+      live: {
+        heard: events.find((e) => e.type === 'heard')?.text,
+        pieces: pieces.map(({ text, url }) => ({ text, url })),
+        model: pieces[0]?.model,
+        done: !!done,
+        hangUp: done?.hangUp,
+        error: done?.error,
+      },
     }
-    return { ...started, liveKey }
   }
-  const clip = () =>
-    t.run((ctx) =>
-      ctx.storage.store(new Blob(['voice'], { type: 'audio/webm' })),
-    )
   return {
     t,
     asAda,
     asBob: await signedInAs(t, bob),
     projectId,
-    clip,
     talk,
   }
 }
@@ -146,14 +158,12 @@ const setup = async () => {
 test('a call turn saves what you said and the reply, and returns it spoken', async () => {
   heard.text = 'Hello Matilda'
   vi.mocked(generateSpeech).mockClear()
-  const { t, asAda, asBob, projectId, clip, talk } = await setup()
-  const storageId = await clip()
+  const { t, asAda, projectId, talk } = await setup()
 
   const liveKey = 'live-turn-key-1'
   const result = await talk(asAda, {
     liveKey,
     projectId,
-    storageId,
   })
 
   const lines = await asAda.query(api.api.calls.transcript, {
@@ -167,25 +177,15 @@ test('a call turn saves what you said and the reply, and returns it spoken', asy
   expect(
     await t.run((ctx) => ctx.db.get('calls', result.callId)),
   ).toMatchObject({ turn: { key: liveKey, status: 'done' } })
-  // Spoken a sentence at a time, in order, into the live turn the browser watches.
-  expect(await asAda.query(api.api.calls.live, { key: liveKey })).toMatchObject(
-    {
-      heard: 'Hello Matilda',
-      done: true,
-      pieces: [
-        // The first piece's audio is in the live turn itself, the rest in file storage.
-        { text: 'Sure, talk soon.', url: 'data:audio/mpeg;base64,AQID' },
-        {
-          text: 'Bye for now.',
-          url: expect.any(String),
-          storageId: expect.any(String),
-        },
-      ],
-    },
-  )
-  expect(
-    (await asAda.query(api.api.calls.live, { key: liveKey }))?.pieces[0],
-  ).not.toHaveProperty('storageId')
+  // Spoken a sentence at a time, in order, streamed back with the audio in each piece.
+  expect(result.live).toMatchObject({
+    heard: 'Hello Matilda',
+    done: true,
+    pieces: [
+      { text: 'Sure, talk soon.', url: 'data:audio/mpeg;base64,AQID' },
+      { text: 'Bye for now.', url: 'data:audio/mpeg;base64,AQID' },
+    ],
+  })
   // The call's first turn also voices its "One moment." ahead, once.
   const spoken = vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)
   expect(spoken.filter((text) => text !== 'One moment.')).toEqual([
@@ -193,8 +193,10 @@ test('a call turn saves what you said and the reply, and returns it spoken', asy
     'Bye for now.',
   ])
   expect(spoken.filter((text) => text === 'One moment.')).toHaveLength(1)
-  expect(await asBob.query(api.api.calls.live, { key: liveKey })).toBeNull()
-  expect(await t.run((ctx) => ctx.storage.get(storageId))).toBeNull()
+  // Nothing went through file storage but the kept "One moment.".
+  expect(
+    await t.run((ctx) => ctx.db.system.query('_storage').take(10)),
+  ).toHaveLength(1)
   const { page } = await asAda.query(api.api.chat.listMessages, {
     threadId: result.threadId,
     paginationOpts: { numItems: 10, cursor: null },
@@ -215,13 +217,14 @@ test('a first piece slow to voice is voiced again, and the first answer plays', 
       ? new Promise(() => undefined)
       : speak!(options),
   )
-  const { asAda, projectId, clip, talk } = await setup()
-  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const { asAda, projectId, talk } = await setup()
+  const result = await talk(asAda, { projectId })
   const spoken = vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)
   expect(spoken.filter((text) => text === 'Sure, talk soon.')).toHaveLength(2)
-  expect(
-    await asAda.query(api.api.calls.live, { key: result.liveKey }),
-  ).toMatchObject({ done: true, pieces: [{ text: 'Sure, talk soon.' }, {}] })
+  expect(result.live).toMatchObject({
+    done: true,
+    pieces: [{ text: 'Sure, talk soon.' }, {}],
+  })
   vi.mocked(generateSpeech).mockImplementation(speak!)
 })
 
@@ -232,19 +235,17 @@ test('a clip slow to transcribe is sent again, and the first answer is used', as
   vi.mocked(transcribe).mockImplementationOnce(
     () => new Promise(() => undefined),
   )
-  const { asAda, projectId, clip, talk } = await setup()
-  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const { asAda, projectId, talk } = await setup()
+  const result = await talk(asAda, { projectId })
   expect(vi.mocked(transcribe)).toHaveBeenCalledTimes(2)
-  expect(
-    await asAda.query(api.api.calls.live, { key: result.liveKey }),
-  ).toMatchObject({ heard: 'Hello again', done: true })
+  expect(result.live).toMatchObject({ heard: 'Hello again', done: true })
 })
 
 test('a turn records how long hearing, the first text and the first words took', async () => {
   heard.text = 'Hello Matilda'
   decisions.over = 0
-  const { asAda, projectId, clip, talk } = await setup()
-  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const { asAda, projectId, talk } = await setup()
+  const result = await talk(asAda, { projectId })
   const [, reply] = await asAda.query(api.api.calls.transcript, {
     id: result.callId,
   })
@@ -265,13 +266,11 @@ test('when the call is judged done, she says goodbye and the call hangs up after
   heard.text = "That's all, thanks"
   decisions.over = 0.9
   vi.mocked(generateSpeech).mockClear()
-  const { t, asAda, projectId, clip, talk } = await setup()
-  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const { t, asAda, projectId, talk } = await setup()
+  const result = await talk(asAda, { projectId })
   decisions.over = 0
 
-  expect(
-    await asAda.query(api.api.calls.live, { key: result.liveKey }),
-  ).toMatchObject({
+  expect(result.live).toMatchObject({
     done: true,
     hangUp: true,
     pieces: [
@@ -306,13 +305,13 @@ test('when the call is judged done, she says goodbye and the call hangs up after
 test('the call goes on while it isn’t judged done', async () => {
   heard.text = 'What else is on today?'
   decisions.over = 0.2
-  const { t, asAda, projectId, clip, talk } = await setup()
-  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const { t, asAda, projectId, talk } = await setup()
+  const result = await talk(asAda, { projectId })
   decisions.over = 0
 
-  const live = await asAda.query(api.api.calls.live, { key: result.liveKey })
-  expect(live?.hangUp).toBeUndefined()
-  expect(live?.pieces.map((p) => p.text)).toEqual([
+  const live = result.live
+  expect(live.hangUp).toBeUndefined()
+  expect(live.pieces.map((p) => p.text)).toEqual([
     'Sure, talk soon.',
     'Bye for now.',
   ])
@@ -327,15 +326,14 @@ test('the call goes on while it isn’t judged done', async () => {
 })
 
 test('what needs no tools gets the live answer, and the rest goes to the assistant', async () => {
-  const { t, asAda, projectId, clip, talk } = await setup()
+  const { t, asAda, projectId, talk } = await setup()
   heard.text = 'What is the capital of France?'
   decisions.quick = 0.95
-  const small = await talk(asAda, { projectId, storageId: await clip() })
+  const small = await talk(asAda, { projectId })
   heard.text = 'What is on my calendar tomorrow?'
   decisions.quick = 0.3
   const big = await talk(asAda, {
     projectId,
-    storageId: await clip(),
     callId: small.callId,
   })
   decisions.quick = 0
@@ -352,9 +350,7 @@ test('what needs no tools gets the live answer, and the rest goes to the assista
     { scores: { quick: 0.3 }, outcome: 'assistant' },
   ])
   // The live answer plays in pieces: the first after 0.6 seconds of audio, the rest at the end.
-  expect(
-    await asAda.query(api.api.calls.live, { key: small.liveKey }),
-  ).toMatchObject({
+  expect(small.live).toMatchObject({
     heard: 'What is the capital of France?',
     done: true,
     model: 'openai/gpt-audio-mini',
@@ -363,9 +359,7 @@ test('what needs no tools gets the live answer, and the rest goes to the assista
       { text: 'it is.', url: expect.any(String) },
     ],
   })
-  expect(
-    await asAda.query(api.api.calls.live, { key: big.liveKey }),
-  ).toMatchObject({ model: 'anthropic/claude-sonnet-5' })
+  expect(big.live).toMatchObject({ model: 'anthropic/claude-sonnet-5' })
   const lines = await asAda.query(api.api.calls.transcript, {
     id: small.callId,
   })
@@ -395,25 +389,26 @@ test('what needs no tools gets the live answer, and the rest goes to the assista
 })
 
 test('a live answer that fails before it plays goes to the assistant', async () => {
-  const { asAda, projectId, clip, talk } = await setup()
+  const { asAda, projectId, talk } = await setup()
   vi.stubGlobal(
     'fetch',
     vi.fn(() => Promise.resolve(new Response('down', { status: 502 }))),
   )
   decisions.quick = 0.95
-  const turn = await talk(asAda, { projectId, storageId: await clip() })
+  const turn = await talk(asAda, { projectId })
   decisions.quick = 0
 
-  expect(
-    await asAda.query(api.api.calls.live, { key: turn.liveKey }),
-  ).toMatchObject({ done: true, model: 'anthropic/claude-sonnet-5' })
+  expect(turn.live).toMatchObject({
+    done: true,
+    model: 'anthropic/claude-sonnet-5',
+  })
   expect(
     (await asAda.query(api.api.calls.transcript, { id: turn.callId })).at(-1),
   ).toMatchObject({ who: 'them', text: 'Sure, talk soon. Bye for now.' })
 })
 
 test('a slow routing answer goes to the assistant, and is kept as too slow', async () => {
-  const { t, asAda, projectId, clip, talk } = await setup()
+  const { t, asAda, projectId, talk } = await setup()
   heard.text = 'How are you?'
   vi.mocked(needsNoTools).mockImplementationOnce(
     () =>
@@ -421,7 +416,7 @@ test('a slow routing answer goes to the assistant, and is kept as too slow', asy
         setTimeout(() => resolve({ quick: 0.99, cost: 0 }), 1500),
       ),
   )
-  const turn = await talk(asAda, { projectId, storageId: await clip() })
+  const turn = await talk(asAda, { projectId })
 
   expect(
     await t.run((ctx) =>
@@ -456,13 +451,11 @@ test('a slow routing answer goes to the assistant, and is kept as too slow', asy
 
 test('silence gets no reply', async () => {
   heard.text = ''
-  const { asAda, projectId, clip, talk } = await setup()
+  const { asAda, projectId, talk } = await setup()
 
-  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const result = await talk(asAda, { projectId })
 
-  expect(
-    await asAda.query(api.api.calls.live, { key: result.liveKey }),
-  ).toMatchObject({ heard: '', done: true, pieces: [] })
+  expect(result.live).toMatchObject({ heard: '', done: true, pieces: [] })
   expect(
     await asAda.query(api.api.calls.transcript, { id: result.callId }),
   ).toEqual([])
@@ -475,11 +468,9 @@ test('silence gets no reply', async () => {
 
 test('a turn that fails closes its live turn and says so on the call', async () => {
   vi.mocked(transcribe).mockRejectedValueOnce(new Error('gateway down'))
-  const { t, asAda, projectId, clip, talk } = await setup()
-  const result = await talk(asAda, { projectId, storageId: await clip() })
-  expect(
-    await asAda.query(api.api.calls.live, { key: result.liveKey }),
-  ).toMatchObject({
+  const { t, asAda, projectId, talk } = await setup()
+  const result = await talk(asAda, { projectId })
+  expect(result.live).toMatchObject({
     done: true,
     error: "Couldn't reach the assistant. Try again.",
   })
@@ -497,44 +488,47 @@ test('a turn that fails closes its live turn and says so on the call', async () 
   ).toMatchObject({ turn: { status: 'failed', note: 'gateway down' } })
 })
 
-test('a new turn cancels one still running, so only one is ever answered', async () => {
+test('a new turn stops one still running, so only one is ever answered', async () => {
   heard.text = 'First thought'
-  const { t, asAda, projectId, clip, talk } = await setup()
-  const first = await asAda.mutation(api.api.calls.startTurn, {
-    projectId,
-    storageId: await clip(),
-    liveKey: 'turn-that-gets-cut-off',
-  })
-  heard.text = 'Second thought'
-  const second = await talk(asAda, {
-    projectId,
-    storageId: await clip(),
-    callId: first.callId,
-  })
-  expect(second.callId).toBe(first.callId)
-  expect(await t.run((ctx) => ctx.db.get('calls', first.callId))).toMatchObject(
-    { turn: { key: second.liveKey, status: 'done' } },
+  const { t, asAda, projectId, talk } = await setup()
+  const opened = await talk(asAda, { projectId })
+  // The next turn is slow to hear, and you talk again before it's heard.
+  vi.mocked(transcribe).mockImplementationOnce(
+    () =>
+      new Promise((resolve) =>
+        setTimeout(
+          () => resolve({ text: 'Never mind', providerMetadata: {} } as never),
+          300,
+        ),
+      ),
   )
-  // The first turn's live turn is closed, and only the second was answered.
+  const slow = talk(asAda, { projectId, callId: opened.callId })
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  heard.text = 'Second thought'
+  const second = await talk(asAda, { projectId, callId: opened.callId })
+  const first = await slow
+
+  expect(second.callId).toBe(opened.callId)
   expect(
-    await asAda.query(api.api.calls.live, { key: 'turn-that-gets-cut-off' }),
-  ).toMatchObject({ done: true })
+    await t.run((ctx) => ctx.db.get('calls', opened.callId)),
+  ).toMatchObject({ turn: { key: second.liveKey, status: 'done' } })
+  // The talked-over turn is heard but never answered.
+  expect(first.live).toMatchObject({ heard: 'Never mind', done: true })
+  expect(first.live.pieces).toEqual([])
   const lines = await asAda.query(api.api.calls.transcript, {
-    id: first.callId,
+    id: opened.callId,
   })
-  expect(lines.filter((l) => l.who === 'them')).toHaveLength(1)
-  expect(lines.at(-2)).toMatchObject({ who: 'you', text: 'Second thought' })
+  expect(lines.filter((l) => l.who === 'them')).toHaveLength(2)
 })
 
 test("you can't call into someone else's workspace", async () => {
   heard.text = 'Let me in'
-  const { asBob, projectId, clip, talk } = await setup()
+  const { asBob, projectId, talk } = await setup()
 
   await expect(
     talk(asBob, {
       liveKey: crypto.randomUUID(),
       projectId,
-      storageId: await clip(),
     }),
   ).rejects.toThrow('Project not found.')
 })
@@ -638,18 +632,16 @@ test('a ring whose opening line can’t be spoken still answers, with the line a
 
 test('a call keeps every line from its first turn, for you only', async () => {
   heard.text = 'Hello Matilda'
-  const { t, asAda, asBob, projectId, clip, talk } = await setup()
+  const { t, asAda, asBob, projectId, talk } = await setup()
 
   const first = await talk(asAda, {
     liveKey: crypto.randomUUID(),
     projectId,
-    storageId: await clip(),
   })
   heard.text = 'And again'
   const second = await talk(asAda, {
     liveKey: crypto.randomUUID(),
     projectId,
-    storageId: await clip(),
     callId: first.callId,
   })
   const callId = first.callId
@@ -694,7 +686,6 @@ test('a call keeps every line from its first turn, for you only', async () => {
     talk(asBob, {
       liveKey: crypto.randomUUID(),
       projectId: bobsProject,
-      storageId: await clip(),
       callId,
     }),
   ).rejects.toThrow(/not found/)
@@ -725,11 +716,10 @@ test('answering a ring starts the call with its opening line', async () => {
 
 test('talking over a reply marks it cut off in the call history', async () => {
   heard.text = 'Tell me a long story'
-  const { t, asAda, projectId, clip, talk } = await setup()
+  const { t, asAda, projectId, talk } = await setup()
   const first = await talk(asAda, {
     liveKey: crypto.randomUUID(),
     projectId,
-    storageId: await clip(),
   })
   const asked = (languageModel as unknown as { doStreamCalls: Array<unknown> })
     .doStreamCalls
@@ -738,12 +728,11 @@ test('talking over a reply marks it cut off in the call history', async () => {
   await talk(asAda, {
     liveKey: crypto.randomUUID(),
     projectId,
-    storageId: await clip(),
     callId: first.callId,
     interrupted: true,
   })
   const lines = await asAda.query(api.api.calls.transcript, {
-    id: first.callId ?? ('' as Id<'calls'>),
+    id: first.callId,
   })
   expect(lines.map((l) => [l.who, l.cutOff ?? false])).toEqual([
     ['you', false],
@@ -763,11 +752,9 @@ test('talking over a reply marks it cut off in the call history', async () => {
 })
 
 test('the call settings reach the models: the voice spoken in, and the language heard', async () => {
-  const { t, asAda, projectId, clip, talk } = await setup()
-  const storageId = await clip()
+  const { asAda, projectId, talk } = await setup()
   await talk(asAda, {
     projectId,
-    storageId,
     liveKey: 'live-turn-key-2',
     voice: 'bm_george',
     language: 'fr',
@@ -781,7 +768,6 @@ test('the call settings reach the models: the voice spoken in, and the language 
   const asked = (languageModel as unknown as { doStreamCalls: Array<unknown> })
     .doStreamCalls
   expect(JSON.stringify(asked)).toContain('Speak French.')
-  expect(await t.run((ctx) => ctx.storage.get(storageId))).toBeNull()
 })
 
 test('"One moment." is voiced once per voice, and no cleanup deletes it', async () => {
@@ -802,13 +788,15 @@ test('"One moment." is voiced once per voice, and no cleanup deletes it', async 
   const exists = () =>
     t.run(async (ctx) => (await ctx.storage.get(kept.storageId)) !== null)
 
-  // Played in a turn, then that turn's audio is forgotten.
-  await t.mutation(internal.api.calls.updateLive, {
-    key: 'filler-turn-1',
-    userId,
-    piece: { text: 'One moment.', ...kept },
-    done: true,
-  })
+  // Played in a turn from before turns streamed, then that turn's audio is forgotten.
+  await t.run((ctx) =>
+    ctx.db.insert('liveTurns', {
+      key: 'filler-turn-1',
+      userId,
+      pieces: [{ text: 'One moment.', ...kept }],
+      done: true,
+    }),
+  )
   await t.mutation(internal.api.calls.forgetLive, { key: 'filler-turn-1' })
   expect(await exists()).toBe(true)
 
