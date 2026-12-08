@@ -188,6 +188,18 @@ const instructionsFor = ({
  * gateway (transcribed for the record while the audio chat model answers in
  * voice). Returns how it ended.
  */
+/** One spoken answer on a call, and what of it they heard if they cut in. */
+type Speech = {
+  /** Its transcript so far as each piece of its audio was queued, by where the piece ends. */
+  marks: Array<{ at: number; text: string }>
+  /** It's done being written. */
+  done: boolean
+  /** What they heard of it before they cut in: set only when they cut in. */
+  heard?: string
+  /** Its entry in the history. */
+  entry?: { role: 'assistant'; content: string }
+}
+
 const placeCall = async (
   ctx: ActionCtx,
   {
@@ -474,7 +486,7 @@ const placeCall = async (
   // Audio out: 20 ms of µ-law every 20 ms, speech when there is some, silence otherwise.
   const out: Array<Uint8Array> = []
   let outBytes = 0
-  /** Bytes of speech ever queued and ever sent, so a cut-in knows what they heard. */
+  /** How far into all the speech ever queued it has been queued, and sent or dropped, so a cut-in knows what they heard. */
   let queuedBytes = 0
   let sentBytes = 0
   const silence = new Uint8Array(FRAME).fill(SILENCE)
@@ -495,6 +507,7 @@ const placeCall = async (
     return payload
   }
   const clearOut = () => {
+    sentBytes += outBytes
     out.length = 0
     outBytes = 0
   }
@@ -557,10 +570,8 @@ const placeCall = async (
   let stopReply: (() => void) | undefined
   /** Their next turn began by cutting in, so the assistant's last line is marked cut off. */
   let afterCutOff = false
-  /** The reply's transcript as each piece of its audio was queued. */
-  let marks: Array<{ at: number; text: string }> = []
-  /** What they heard of the reply before they cut in. */
-  let heardOfReply: string | undefined
+  /** What was spoken since they last had a turn, to tell what they heard of it if they cut in. */
+  let speeches: Array<Speech> = []
   let onSpeech = (_samples: Int16Array) => {}
   const hearFrame = (samples: Int16Array) => {
     if (!busy) {
@@ -570,11 +581,12 @@ const placeCall = async (
     }
     const echoing = performance.now() - spokeAt < ECHO_TAIL_MS
     if (cut.push(samples, echoing)) {
-      heardOfReply =
-        marks
-          .filter((mark) => mark.at <= sentBytes)
-          .at(-1)
-          ?.text.trim() ?? ''
+      for (const speech of speeches) {
+        const sent = speech.marks.filter((mark) => mark.at <= sentBytes)
+        const all = speech.done && sent.length === speech.marks.length
+        if (all || speech.heard !== undefined) continue
+        speech.heard = sent.at(-1)?.text.trim() ?? ''
+      }
       // What's queued stops at once, and so does the rest of the reply.
       clearOut()
       stopReply?.()
@@ -598,6 +610,13 @@ const placeCall = async (
   })
 
   const history: AudioChatTurn['history'] = []
+  /** Adds what the assistant just said to the history, tied to its speech. */
+  const remember = (content: string) => {
+    const entry = { role: 'assistant' as const, content }
+    history.push(entry)
+    const speech = speeches.at(-1)
+    if (speech) speech.entry = entry
+  }
   const instructions = instructionsFor({ from, owner, say, about })
   const addLine = (who: 'you' | 'them', text: string, cutOff?: boolean) =>
     ctx.runMutation(internal.api.calls.addLine, {
@@ -621,7 +640,8 @@ const placeCall = async (
     const cutOff = new AbortController()
     const stop = () => cutOff.abort()
     stopReply = stop
-    marks = []
+    const speech: Speech = { marks: [], done: false }
+    speeches.push(speech)
     try {
       const spoken = await metered(
         ctx,
@@ -634,7 +654,7 @@ const placeCall = async (
               out.push(mu)
               outBytes += mu.length
               queuedBytes += mu.length
-              marks.push({ at: queuedBytes, text: transcript })
+              speech.marks.push({ at: queuedBytes, text: transcript })
             },
             AbortSignal.any([
               cutOff.signal,
@@ -657,9 +677,10 @@ const placeCall = async (
       return spoken.transcript
     } catch (error) {
       if (cutOff.signal.aborted && !over.signal.aborted)
-        return heardOfReply ?? ''
+        return speech.heard ?? ''
       throw error
     } finally {
+      speech.done = true
       if (stopReply === stop) stopReply = undefined
     }
   }
@@ -687,11 +708,13 @@ const placeCall = async (
     const held = cut.take()
     afterCutOff = held.length > 0
     // They cut in, maybe after the reply was written: the assistant
-    // remembers only what they heard, and that it was cut off.
-    const last = history.at(-1)
-    if (afterCutOff && heardOfReply !== undefined && last?.role === 'assistant')
-      last.content = `${heardOfReply} —`.trim()
-    heardOfReply = undefined
+    // remembers only what they heard of it, and where they cut in.
+    for (const speech of speeches) {
+      if (speech.heard === undefined || !speech.entry) continue
+      if (speech.heard) speech.entry.content = `${speech.heard} —`
+      else history.splice(history.indexOf(speech.entry), 1)
+    }
+    speeches = []
     for (const frame of held) hearFrame(frame)
   }
   const isOver = (them: string) =>
@@ -707,7 +730,7 @@ const placeCall = async (
     const opening = await speak({
       text: `The call just connected. Say exactly this: "${say}" Then add, in a few words, that the call is recorded.`,
     })
-    history.push({ role: 'assistant', content: opening || say })
+    remember(opening || say)
     await addLine('them', opening || say)
     // Set before listening, so a cut-in held from the opening is answered.
     onSpeech = (samples) => {
@@ -744,7 +767,7 @@ const placeCall = async (
         await addLine('you', them, cutIn)
         onHold ||= askedToHold(them)
         if (reply) {
-          history.push({ role: 'assistant', content: reply })
+          remember(reply)
           await addLine('them', reply)
         }
         const goodbye = !!reply && saidGoodbye(reply)
@@ -776,7 +799,7 @@ const placeCall = async (
             text: `The call is done. Say a short, warm goodbye that ends with "${GOODBYE_WORD}."`,
           })
           if (bye) {
-            history.push({ role: 'assistant', content: bye })
+            remember(bye)
             await addLine('them', bye)
           }
           await drained()
@@ -832,7 +855,7 @@ const placeCall = async (
       })
         .then(async (said) => {
           if (said) {
-            history.push({ role: 'assistant', content: said })
+            remember(said)
             await addLine('them', said)
           }
           if (asking || cut.cutIn()) return listen()
