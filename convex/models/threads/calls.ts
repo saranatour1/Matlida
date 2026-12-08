@@ -234,15 +234,8 @@ const runTurn = workflow
     )
   })
 
-/** Transcribes the turn and saves it. Null when nothing was said. */
-const hearTurn = async (
-  ctx: ActionCtx,
-  turn: TurnArgs,
-): Promise<{
-  promptMessageId: string
-  command?: string
-  speaker: string
-} | null> => {
+/** What the turn's clip says. When nothing, the live turn is closed and the result is empty. */
+const hearTurn = async (ctx: ActionCtx, turn: TurnArgs) => {
   const heard = await transcribeClip(
     ctx,
     turn.userId,
@@ -256,19 +249,21 @@ const hearTurn = async (
       heard: '',
       done: true,
     })
-    return null
   }
-  return await ctx.runMutation(internal.api.calls.heard, {
-    userId: turn.userId,
-    projectId: turn.projectId,
-    botId: turn.botId,
-    threadId: turn.threadId,
-    callId: turn.callId,
-    liveKey: turn.liveKey,
-    interrupted: turn.interrupted,
-    text: heard.text,
-    aiCost: gatewayCost(heard.providerMetadata),
+  return { text: heard.text, aiCost: gatewayCost(heard.providerMetadata) }
+}
+
+/** `promise`'s value, or null if it takes longer than `ms`. */
+const within = async <T>(promise: Promise<T>, ms: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), ms)
   })
+  try {
+    return await Promise.race([promise, late])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 /**
@@ -291,6 +286,8 @@ const heard = internalMutation({
     promptMessageId: v.string(),
     command: v.optional(v.string()),
     speaker: v.string(),
+    /** Still the call's turn: a newer one hasn't taken over. */
+    current: v.boolean(),
   }),
   handler: async (ctx, turn) => {
     const who = turn.botId
@@ -323,16 +320,17 @@ const heard = internalMutation({
       userId: turn.userId,
       heard: turn.text,
     })
-    await setStatus(ctx, turn.callId, turn.liveKey, 'thinking')
+    const current = await setStatus(ctx, turn.callId, turn.liveKey, 'thinking')
     return {
       promptMessageId: posted.promptMessageId,
       command: posted.command,
       speaker: who?.name ?? '',
+      current,
     }
   },
 })
 
-/** Moves the call's turn along, unless a newer turn took its place. */
+/** Moves the call's turn along, unless a newer turn took its place. Returns whether it's still the call's turn. */
 const setStatus = async (
   ctx: MutationCtx,
   callId: Id<'calls'>,
@@ -341,10 +339,11 @@ const setStatus = async (
   note?: string,
 ) => {
   const call = await ctx.db.get('calls', callId)
-  if (call?.turn?.key !== key) return
+  if (call?.turn?.key !== key) return false
   await ctx.db.patch('calls', callId, {
     turn: { ...call.turn, status, ...(note ? { note } : {}) },
   })
+  return true
 }
 
 const setTurn = internalMutation({
@@ -367,33 +366,62 @@ const isCurrent = internalQuery({
 const GOODBYE = `Talk soon. ${GOODBYE_WORD}.`
 const FILLER = 'One moment.'
 const FILLER_AFTER_MS = 1500
+/** How long a turn waits on whether a quick answer will do. Past it, the assistant answers with its tools. */
+const QUICK_WAIT_MS = 1000
 
 const turnStep = internalAction({
   args: turnArgs,
   returns: v.null(),
   handler: async (ctx, turn) => {
     const { userId, callId, liveKey: key } = turn
-    const said = await hearTurn(ctx, turn)
-    if (!said) return null
+    const queueMs = Date.now() - turn.startedAt
+    // Read while it's still hearing you, so deciding how to answer starts as soon as your words are in.
+    const earlier = ctx.runQuery(internal.api.calls.conversation, { callId })
+    earlier.catch(() => undefined)
+    const words = await hearTurn(ctx, turn)
+    if (!words.text) return null
     const heardMs = Date.now() - turn.startedAt
-    const conversation = await ctx.runQuery(internal.api.calls.conversation, {
-      callId,
-    })
+    const conversation = [
+      ...(await earlier),
+      { role: 'user' as const, text: words.text },
+    ]
     const judging = hangUpScore(ctx, userId, {
       about: OPEN_CALL,
       conversation,
     })
-    const quickness = said.command
-      ? 0
-      : await quickScore(ctx, userId, conversation)
-    const quick = quickness >= JEV_THRESHOLDS.quickReply
-    const routed = ctx.runMutation(internal.api.judgments.record, {
-      userId,
-      kind: 'voice_route',
-      model: MODELS.callDecide,
-      scores: { quick: quickness },
-      outcome: quick ? 'quick' : 'assistant',
-    })
+    const scoring = quickScore(ctx, userId, conversation)
+    // Saving what you said and deciding how to answer run side by side.
+    const [said, quickness] = await Promise.all([
+      ctx.runMutation(internal.api.calls.heard, {
+        userId,
+        projectId: turn.projectId,
+        botId: turn.botId,
+        threadId: turn.threadId,
+        callId,
+        liveKey: key,
+        interrupted: turn.interrupted,
+        text: words.text,
+        aiCost: words.aiCost,
+      }),
+      within(scoring, QUICK_WAIT_MS),
+    ])
+    const quick =
+      !said.command &&
+      quickness !== null &&
+      quickness >= JEV_THRESHOLDS.quickReply
+    // Kept once Jev answers, even too late to use, so the wait can be tuned.
+    const routed = said.command
+      ? Promise.resolve(null)
+      : scoring.then((score) =>
+          ctx.runMutation(internal.api.judgments.record, {
+            userId,
+            kind: 'voice_route',
+            model: MODELS.callDecide,
+            scores: { quick: score },
+            outcome:
+              quickness === null ? 'too_slow' : quick ? 'quick' : 'assistant',
+          }),
+        )
     const stop = new AbortController()
     const current = async () => {
       if (stop.signal.aborted) return false
@@ -404,7 +432,11 @@ const turnStep = internalAction({
       if (!still) stop.abort()
       return still
     }
-    if (!(await current())) return null
+    // A newer turn may have started while the reply was being routed.
+    if (!said.current || !(await current())) {
+      await routed
+      return null
+    }
     let buffer = ''
     let spoken = 0
     let textMs: number | undefined
@@ -505,7 +537,6 @@ const turnStep = internalAction({
       if (!stop.signal.aborted) throw error
     } finally {
       clearTimeout(holding)
-      await routed
       await speaking.catch(() => undefined)
       await ctx.runMutation(internal.api.calls.updateLive, {
         key,
@@ -521,11 +552,14 @@ const turnStep = internalAction({
           who: 'them',
           text,
           ms: Date.now() - turn.startedAt,
+          queueMs,
           heardMs,
           textMs,
           firstMs,
         })
       }
+      // Waited on last: a late routing score shouldn't hold up the turn.
+      await routed
     }
     return null
   },
@@ -595,6 +629,7 @@ const fastStep = internalAction({
 
 const fastTurn = async (ctx: ActionCtx, fast: TurnArgs) => {
   const { userId, callId, liveKey: key } = fast
+  const queueMs = Date.now() - fast.startedAt
   const live = (update: {
     heard?: string
     piece?: { text: string; url: string; storageId: Id<'_storage'> }
@@ -693,6 +728,7 @@ const fastTurn = async (ctx: ActionCtx, fast: TurnArgs) => {
       who: 'them',
       text: spoken.reply,
       ms: Date.now() - fast.startedAt,
+      queueMs,
       heardMs,
       firstMs,
     })

@@ -22,6 +22,7 @@ export const formatTranscript = ({
     who: 'you' | 'them'
     text: string
     ms?: number
+    queueMs?: number
     firstMs?: number
     heardMs?: number
     textMs?: number
@@ -43,6 +44,9 @@ export const formatTranscript = ({
   const body = lines.map((line) => {
     const who = line.who === 'you' ? (phone ? 'Them' : 'You') : name
     const stages = [
+      line.queueMs === undefined
+        ? ''
+        : `started in ${seconds(line.queueMs)}, `,
       line.heardMs === undefined ? '' : `heard in ${seconds(line.heardMs)}, `,
       line.textMs === undefined
         ? ''

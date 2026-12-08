@@ -74,6 +74,8 @@ export const callLinesTable = defineTable({
   text: v.string(),
   /** For a reply: how long it took, from hearing you to the reply being ready to play. */
   ms: v.optional(v.number()),
+  /** For a reply: how long its turn waited before it started running. */
+  queueMs: v.optional(v.number()),
   /** For a reply: how long until its first words were ready to play. */
   firstMs: v.optional(v.number()),
   /** For a reply: how long until what you said was transcribed, and until the reply's first text. */

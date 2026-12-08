@@ -31,6 +31,7 @@ const lineArgs = {
     'who',
     'text',
     'ms',
+    'queueMs',
     'firstMs',
     'heardMs',
     'textMs',
