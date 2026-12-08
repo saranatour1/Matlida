@@ -67,6 +67,20 @@ export function Chat(props: ChatProps) {
 
 function ChatView({ project, bot, panel, draft }: ChatProps) {
   const { scrollToEnd } = useMessageScroller()
+  const viewport = React.useRef<HTMLDivElement>(null)
+  /**
+   * Glides to the end, then follows the reply down. The scroller's own smooth
+   * scroll snaps instead: following, it jumps to the end on the first resize.
+   */
+  const glideToEnd = () => {
+    const v = viewport.current
+    if (!v || v.scrollHeight - v.clientHeight - v.scrollTop < 2) {
+      scrollToEnd()
+      return
+    }
+    v.addEventListener('scrollend', () => scrollToEnd(), { once: true })
+    v.scrollTo({ top: v.scrollHeight, behavior: 'smooth' })
+  }
   const sendMessage = useMutation(api.chat.sendMessage)
   const redo = useMutation(api.chat.redo)
   const stop = useMutation(api.chat.stop)
@@ -126,7 +140,6 @@ function ChatView({ project, bot, panel, draft }: ChatProps) {
         | { redo: string; prompt?: string },
     ) => {
       const timeZone = localTimeZone()
-      scrollToEnd({ behavior: 'smooth' })
       try {
         if (!('redo' in input)) {
           await sendMessage({
@@ -151,6 +164,8 @@ function ChatView({ project, bot, panel, draft }: ChatProps) {
           })
           trackEvent('message_redone', { edited: input.prompt !== undefined })
         }
+        // Once your message is in the chat, so it glides all the way to it.
+        requestAnimationFrame(glideToEnd)
         return undefined
       } catch (e) {
         return errorMessage(e, 'Could not send your message. Try again.')
@@ -244,7 +259,7 @@ function ChatView({ project, bot, panel, draft }: ChatProps) {
           </div>
         ) : (
           <MessageScroller className="flex-1">
-            <MessageScrollerViewport>
+            <MessageScrollerViewport ref={viewport}>
               <MessageScrollerContent className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-6">
                 {messages.map((message) => {
                   const email = emails?.find(
