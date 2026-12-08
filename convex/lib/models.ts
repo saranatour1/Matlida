@@ -226,10 +226,14 @@ export const isListedModel = (id: string | undefined): id is ChatModelId => {
 /** A gateway model id, `provider/model`, with an optional `~` for a rolling alias. */
 export const MODEL_ID = /^~?[a-z0-9-]+\/[a-z0-9._:-]+$/i
 
-/** The model's name when it's one we list, else its id. */
+/** The model's name when it's one we list or one of the app's own jobs uses, else its id. */
 export const modelName = (id: string | undefined) => {
   const model = id ?? MODELS.chat
-  return isListedModel(model) ? CHAT_MODELS[model].name : model
+  if (isListedModel(model)) return CHAT_MODELS[model].name
+  const job = (Object.keys(JOBS) as Array<keyof typeof JOBS>).find(
+    (j) => MODELS[j] === model,
+  )
+  return job ? JOBS[job].model : model
 }
 
 /**

@@ -122,6 +122,8 @@ export const liveTurnsTable = defineTable({
     }),
   ),
   done: v.boolean(),
+  /** The gateway model answering, set with the reply's first piece, so the call can show it. */
+  model: v.optional(v.string()),
   /** Why the turn failed, for the browser to show. */
   error: v.optional(v.string()),
   /** The reply ends the call: the browser hangs up once it has played. */

@@ -293,7 +293,7 @@ test('what needs no tools gets a quick answer, and the rest goes to the assistan
   const small = await talk(asAda, { projectId, storageId: await clip() })
   heard.text = 'What is on my calendar tomorrow?'
   decisions.quick = 0.3
-  await talk(asAda, {
+  const big = await talk(asAda, {
     projectId,
     storageId: await clip(),
     callId: small.callId,
@@ -325,6 +325,15 @@ test('what needs no tools gets a quick answer, and the rest goes to the assistan
     'anthropic/claude-haiku-5.5',
     'anthropic/claude-sonnet-5',
   ])
+  // The call shows who answered each turn.
+  for (const [turn, model] of [
+    [small, 'anthropic/claude-haiku-5.5'],
+    [big, 'anthropic/claude-sonnet-5'],
+  ] as const) {
+    expect(
+      await asAda.query(api.api.calls.live, { key: turn.liveKey }),
+    ).toMatchObject({ model })
+  }
 })
 
 test('a slow routing answer goes to the assistant, and is kept as too slow', async () => {

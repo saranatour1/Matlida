@@ -137,6 +137,7 @@ test('a Fast voice call turn answers in pieces and saves to the chat and the cal
     {
       heard: 'What is the capital of France?',
       done: true,
+      model: 'openai/gpt-audio-mini',
       pieces: [
         { text: 'Paris ', url: expect.any(String) },
         { text: 'it is.', url: expect.any(String) },
