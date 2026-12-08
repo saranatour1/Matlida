@@ -11,7 +11,12 @@ import {
 } from '../../_generated/server'
 import { speechModel } from '../../lib/ai'
 import { metered } from '../../lib/budget'
-import { AUDIO_VOICES, PCM_RATE, pcmToWav } from '../../lib/audio'
+import {
+  AUDIO_VOICES,
+  PCM_RATE,
+  bytesToBase64,
+  pcmToWav,
+} from '../../lib/audio'
 import {
   GOODBYE_WORD,
   JEV_THRESHOLDS,
@@ -103,10 +108,37 @@ const synthesize = async (
   return audio
 }
 
-const store = async (
-  ctx: ActionCtx,
-  audio: Awaited<ReturnType<typeof synthesize>>,
-) => {
+type Speech = Awaited<ReturnType<typeof synthesize>>
+
+/**
+ * Past this, a reply's first piece is voiced a second time and whichever
+ * comes back first plays: the speech model's time for one sentence ranges
+ * from half a second to nearly two.
+ */
+const SPEECH_AGAIN_MS = 700
+
+/** `start()`, and once more if the first hasn't answered within `ms`; the first to answer wins. */
+const hedged = async <T>(start: () => Promise<T>, ms: number) => {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const again = new Promise<T>((resolve, reject) => {
+    timer = setTimeout(() => start().then(resolve, reject), ms)
+  })
+  try {
+    return await Promise.any([start(), again])
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** A first piece up to this size goes in the live turn itself, so it plays without a trip to file storage. */
+const INLINE_MAX_BYTES = 256 * 1024
+
+/** `audio` as a `data:` URL, to put in the live turn. */
+const inline = (audio: Speech) => ({
+  url: `data:${audio.mediaType};base64,${bytesToBase64(audio.uint8Array)}`,
+})
+
+const store = async (ctx: ActionCtx, audio: Speech) => {
   const storageId = await ctx.storage.store(
     new Blob([new Uint8Array(audio.uint8Array)], { type: audio.mediaType }),
   )
@@ -566,13 +598,20 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   const say = (piece: string, name: string) => {
     const text = piece.slice(0, MAX_SPOKEN - spoken)
     if (!text || stop.signal.aborted) return
+    const first = spoken === 0
     spoken += text.length
-    const audio = synthesize(ctx, userId, text, turn.voice ?? voiceFor(name))
+    const voice = () =>
+      synthesize(ctx, userId, text, turn.voice ?? voiceFor(name))
+    // The first piece is waited on in silence, so it gets a second try and skips file storage.
+    const audio = first ? hedged(voice, SPEECH_AGAIN_MS) : voice()
     audio.catch(() => undefined)
     speaking = speaking.then(async () => {
       const spokenAudio = await audio
       if (!(await current())) return
-      const ready = await store(ctx, spokenAudio)
+      const ready =
+        first && spokenAudio.uint8Array.length <= INLINE_MAX_BYTES
+          ? inline(spokenAudio)
+          : await store(ctx, spokenAudio)
       if (firstMs === undefined) {
         firstMs = Date.now() - turn.startedAt
         await ctx.runMutation(internal.api.calls.setTurn, {

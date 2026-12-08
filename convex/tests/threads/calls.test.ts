@@ -133,11 +133,19 @@ test('a call turn saves what you said and the reply, and returns it spoken', asy
       heard: 'Hello Matilda',
       done: true,
       pieces: [
-        { text: 'Sure, talk soon.', url: expect.any(String) },
-        { text: 'Bye for now.', url: expect.any(String) },
+        // The first piece's audio is in the live turn itself, the rest in file storage.
+        { text: 'Sure, talk soon.', url: 'data:audio/mpeg;base64,AQID' },
+        {
+          text: 'Bye for now.',
+          url: expect.any(String),
+          storageId: expect.any(String),
+        },
       ],
     },
   )
+  expect(
+    (await asAda.query(api.api.calls.live, { key: liveKey }))?.pieces[0],
+  ).not.toHaveProperty('storageId')
   // The call's first turn also voices its "One moment." ahead, once.
   const spoken = vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)
   expect(spoken.filter((text) => text !== 'One moment.')).toEqual([
@@ -155,6 +163,26 @@ test('a call turn saves what you said and the reply, and returns it spoken', asy
     'Hello Matilda',
     'Sure, talk soon. Bye for now.',
   ])
+})
+
+test('a first piece slow to voice is voiced again, and the first answer plays', async () => {
+  vi.mocked(generateSpeech).mockClear()
+  const speak = vi.mocked(generateSpeech).getMockImplementation()
+  let tries = 0
+  // The first try at the first piece never answers; the second, 0.7 s later, does.
+  vi.mocked(generateSpeech).mockImplementation((options) =>
+    options.text === 'Sure, talk soon.' && tries++ === 0
+      ? new Promise(() => undefined)
+      : speak!(options),
+  )
+  const { asAda, projectId, clip, talk } = await setup()
+  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const spoken = vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)
+  expect(spoken.filter((text) => text === 'Sure, talk soon.')).toHaveLength(2)
+  expect(
+    await asAda.query(api.api.calls.live, { key: result.liveKey }),
+  ).toMatchObject({ done: true, pieces: [{ text: 'Sure, talk soon.' }, {}] })
+  vi.mocked(generateSpeech).mockImplementation(speak!)
 })
 
 test('a turn records how long hearing, the first text and the first words took', async () => {
