@@ -954,6 +954,7 @@ export function VoiceBar() {
           Tap to resume the call
         </Button>
       )}
+      <Captions lines={call.lines} name={caller.name} />
       <VolumeBar volume={call.volume} onChange={call.setVolume} />
       {settingsOpen && (
         <div className="flex flex-col gap-3 overflow-hidden rounded-xl border">
@@ -993,6 +994,37 @@ export function VoiceBar() {
         </Button>
       </div>
     </section>
+  )
+}
+
+/** Longer lines show their end, where the talking is. */
+const CAPTION_CHARS = 160
+
+/**
+ * The last two things said on the call, as text: what it heard you say as
+ * soon as it's transcribed, then the reply as each sentence is voiced. Not
+ * read out to screen readers, since the call is already speaking.
+ */
+function Captions({ lines, name }: { lines: Array<Line>; name: string }) {
+  if (!lines.length) return null
+  const first = Math.max(0, lines.length - 2)
+  return (
+    <ol aria-label="Captions" className="flex flex-col gap-1 text-sm">
+      {lines.slice(first).map((line, i) => (
+        <li
+          key={first + i}
+          className={line.who === 'you' ? 'text-muted-foreground' : ''}
+        >
+          <span className="font-medium">
+            {line.who === 'you' ? 'You' : name}:
+          </span>{' '}
+          {line.text.length > CAPTION_CHARS
+            ? `…${line.text.slice(-CAPTION_CHARS).replace(/^\S*\s/, '')}`
+            : line.text}
+          {line.cutOff && ' —'}
+        </li>
+      ))}
+    </ol>
   )
 }
 
