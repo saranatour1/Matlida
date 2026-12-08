@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test'
 import { expect, test } from 'vitest'
 import { api } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 const ivy = {
   name: 'Ivy',
@@ -16,10 +16,10 @@ const setup = async () => {
     await ctx.db.insert('users', {}),
     await ctx.db.insert('users', {}),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const newProject = (name: string) =>
     asAda.mutation(api.api.projects.save, { name, brief: '', guidelines: '' })
-  return { asAda, asBob: t.withIdentity({ subject: bob }), newProject }
+  return { asAda, asBob: await signedInAs(t, bob), newProject }
 }
 
 test("only the owner can add, list and remove a project's bots", async () => {

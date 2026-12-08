@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test'
 import { expect, test } from 'vitest'
 import { api } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 test('a project is visible only to its owner', async () => {
   const t = convexTest(schema, modules)
@@ -10,8 +10,8 @@ test('a project is visible only to its owner', async () => {
     await ctx.db.insert('users', { name: 'Ada' }),
     await ctx.db.insert('users', { name: 'Bob' }),
   ])
-  const asAda = t.withIdentity({ subject: ada })
-  const asBob = t.withIdentity({ subject: bob })
+  const asAda = await signedInAs(t, ada)
+  const asBob = await signedInAs(t, bob)
 
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: '  Matilda  ',
@@ -38,7 +38,7 @@ test('save rejects a blank name with its message', async () => {
   const t = convexTest(schema, modules)
   const ada = await t.run((ctx) => ctx.db.insert('users', {}))
   await expect(
-    t.withIdentity({ subject: ada }).mutation(api.api.projects.save, {
+    (await signedInAs(t, ada)).mutation(api.api.projects.save, {
       name: '   ',
       brief: '',
       guidelines: '',

@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, expect, test, vi } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 import type * as Ai from 'ai'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
@@ -36,7 +36,7 @@ const setup = async () => {
     await ctx.db.insert('users', {}),
     await ctx.db.insert('users', {}),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
@@ -52,7 +52,7 @@ const setup = async () => {
   // A minute at a time, so the video is made long before the give-up.
   const run = () =>
     t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(60_000))
-  return { t, asAda, asBob: t.withIdentity({ subject: bob }), start, run }
+  return { t, asAda, asBob: await signedInAs(t, bob), start, run }
 }
 
 test('a video works in the background, then lands in storage for its owner only', async () => {

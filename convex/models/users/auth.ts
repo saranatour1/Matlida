@@ -13,8 +13,8 @@ const siteUrl = new URL(env.SITE_URL).origin
 const core = setupConvexAuth({
   component: components.auth,
   // The default of 60 s refreshes the session every minute, and each refresh
-  // re-runs every open query, calls included. A signed-out session can keep
-  // working until its token runs out, so it stays short.
+  // re-runs every open query, calls included. Signing out still ends access at
+  // once: each call looks its session up.
   accessTokenTtlSeconds: 15 * 60,
 })
 const { signOut, refreshSession, isAuthenticated } = core
@@ -26,7 +26,7 @@ const callbacks = {
 
 const {
   signUpWithEmailPassword,
-  completeSignUp,
+  completeSignUpWithEmailPassword,
   signInWithEmailPassword,
   startPasswordRecovery,
   checkPasswordRecovery,
@@ -74,7 +74,10 @@ export const authApi = {
   refreshSession,
   isAuthenticated,
   signUpWithEmailPassword: only('email', signUpWithEmailPassword),
-  completeSignUp: only('email', completeSignUp),
+  completeSignUpWithEmailPassword: only(
+    'email',
+    completeSignUpWithEmailPassword,
+  ),
   signInWithEmailPassword: only('email', signInWithEmailPassword),
   startPasswordRecovery: only('email', startPasswordRecovery),
   checkPasswordRecovery: only('email', checkPasswordRecovery),

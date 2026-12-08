@@ -4,7 +4,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 import type { Id } from '../../lib/ctx'
 
 /** Every call the app made to Photon's API: path and body. */
@@ -49,8 +49,8 @@ const setup = async () => {
     await ctx.db.insert('users', { name: 'Sara', email: 'sara@example.com' }),
     await ctx.db.insert('users', { name: 'Bob', email: 'bob@example.com' }),
   ])
-  const asAda = t.withIdentity({ subject: ada })
-  const asBob = t.withIdentity({ subject: bob })
+  const asAda = await signedInAs(t, ada)
+  const asBob = await signedInAs(t, bob)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',

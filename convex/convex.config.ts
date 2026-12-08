@@ -18,8 +18,6 @@ import study from './components/study/convex.config'
 
 const app = defineApp({
   env: {
-    AUTH_PRIVATE_KEY: v.string(),
-    AUTH_JWKS: v.string(),
     /** The app's origin, e.g. http://localhost:3000. Email links and OAuth redirects point here. */
     SITE_URL: v.string(),
     RESEND_API_KEY: v.string().optional(),
@@ -69,13 +67,7 @@ app.use(shopping)
 app.use(study)
 app.use(workflow)
 app.use(crons)
-app.use(auth, {
-  httpPrefix: '/auth',
-  env: {
-    AUTH_PRIVATE_KEY: app.env.AUTH_PRIVATE_KEY,
-    AUTH_JWKS: app.env.AUTH_JWKS,
-  },
-})
+app.use(auth)
 app.use(authPassword)
 app.use(authEmail)
 app.use(authGoogle, {

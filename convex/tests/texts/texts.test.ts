@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, components, internal } from '../../_generated/api'
 import { languageModel } from '../../lib/ai'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
 vi.mock('../../lib/ai', async () => {
@@ -85,7 +85,7 @@ const setup = async () => {
     await ctx.db.insert('users', {}),
     await ctx.db.insert('users', {}),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
@@ -115,7 +115,7 @@ const setup = async () => {
     ada,
     bob,
     asAda,
-    asBob: t.withIdentity({ subject: bob }),
+    asBob: await signedInAs(t, bob),
     projectId,
     text,
   }

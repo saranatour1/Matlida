@@ -25,7 +25,7 @@ Run it from the checkout under test. Every command works from any directory insi
 2. Run `verify.sh launch`. Starting from nothing, it:
    - installs deps if `node_modules` is missing;
    - creates an anonymous local Convex deployment (state in `.convex/local/default`, ports 3210/3211) and writes `.env.local`;
-   - sets its env vars: `SITE_URL=http://localhost:3100`, a fake `RESEND_API_KEY` so no email is delivered, dummy OAuth client IDs, and fresh signing keys;
+   - sets its env vars: `SITE_URL=http://localhost:3100`, a fake `RESEND_API_KEY` so no email is delivered, and dummy OAuth client IDs. The deployment signs session tokens itself;
    - runs `convex dev --start "vite dev --port 3100 --strictPort"` in the background, logging to `test-results/verify/<run>/dev.log`.
 3. It's ready when it prints `ready: http://localhost:3100` and `run dir: …`. It waits for `Convex functions ready` and for `/sign-in` to serve `<title>Matilda`. That is the server being up. The app is usable once the browser shows the heading `Welcome back` at `/sign-in`.
 

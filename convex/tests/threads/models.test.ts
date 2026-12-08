@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { api, internal } from '../../_generated/api'
 import { languageModel } from '../../lib/ai'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 /** Every model id a reply asked the gateway for, beyond the default. */
 const asked = vi.hoisted(() => [] as Array<string>)
@@ -40,7 +40,7 @@ const setup = async () => {
     await ctx.db.insert('users', { name: 'Ada' }),
     await ctx.db.insert('users', { name: 'Bob' }),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
@@ -66,7 +66,7 @@ const setup = async () => {
     })
     return { threadId, texts: page.map((m) => m.text) }
   }
-  return { t, asAda, asBob: t.withIdentity({ subject: bob }), projectId, chat }
+  return { t, asAda, asBob: await signedInAs(t, bob), projectId, chat }
 }
 
 test('a bot and the lead reply with the model set on them, and the default otherwise', async () => {

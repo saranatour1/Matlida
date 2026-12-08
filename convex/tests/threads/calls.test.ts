@@ -6,7 +6,7 @@ import { generateSpeech, transcribe } from 'ai'
 import { languageModel } from '../../lib/ai'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 import type { FunctionArgs } from 'convex/server'
 import type * as Ai from 'ai'
 import type * as Decide from '../../lib/decide'
@@ -60,7 +60,7 @@ const setup = async () => {
     await ctx.db.insert('users', { name: 'Ada' }),
     await ctx.db.insert('users', { name: 'Bob' }),
   ])
-  const asAda = t.withIdentity({ subject: ada })
+  const asAda = await signedInAs(t, ada)
   const projectId = await asAda.mutation(api.api.projects.save, {
     name: 'Matilda',
     brief: '',
@@ -94,7 +94,7 @@ const setup = async () => {
   return {
     t,
     asAda,
-    asBob: t.withIdentity({ subject: bob }),
+    asBob: await signedInAs(t, bob),
     projectId,
     clip,
     talk,

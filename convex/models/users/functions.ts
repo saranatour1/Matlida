@@ -14,22 +14,10 @@ import type { Infer } from 'convex/values'
 import type { Id, MutationCtx } from '../../lib/ctx'
 
 /** What Convex Auth passes to the user callbacks, for each sign-in method. */
-const vProvider = v.union(
-  v.object({
-    name: v.literal('emailPassword'),
-    accountId: v.string(),
-    profile: v.object({}),
-  }),
-  v.object({
-    name: v.literal('google'),
-    accountId: v.string(),
-    profile: vGoogleProfile,
-  }),
-  v.object({
-    name: v.literal('github'),
-    accountId: v.string(),
-    profile: vGithubProfile,
-  }),
+const vMethod = v.union(
+  v.object({ name: v.literal('emailPassword'), profile: v.object({}) }),
+  v.object({ name: v.literal('google'), profile: vGoogleProfile }),
+  v.object({ name: v.literal('github'), profile: vGithubProfile }),
 )
 
 /**
@@ -37,7 +25,7 @@ const vProvider = v.union(
  * the row. Every account starts with a workspace led by Matilda.
  */
 const createUser = internalMutation({
-  args: { provider: vProvider },
+  args: { method: vMethod },
   returns: v.id('users'),
   handler: async (ctx) => {
     const userId = await ctx.db.insert('users', {})
@@ -52,10 +40,10 @@ const createUser = internalMutation({
 
 const profileOf = async (
   ctx: MutationCtx,
-  provider: Infer<typeof vProvider>,
+  method: Infer<typeof vMethod>,
   userId: Id<'users'>,
 ) => {
-  switch (provider.name) {
+  switch (method.name) {
     case 'emailPassword': {
       const email = await ctx.runQuery(
         components.authEmail.verifiedEmails.getPrimaryEmail,
@@ -64,11 +52,11 @@ const profileOf = async (
       return { email: email ?? undefined }
     }
     case 'google': {
-      const { name, email, emailVerified, picture } = provider.profile
+      const { name, email, emailVerified, picture } = method.profile
       return { name, email: emailVerified ? email : undefined, image: picture }
     }
     case 'github': {
-      const { login, name, email, emailVerified, avatarUrl } = provider.profile
+      const { login, name, email, emailVerified, avatarUrl } = method.profile
       return {
         name,
         email: emailVerified ? email : undefined,
@@ -81,10 +69,10 @@ const profileOf = async (
 
 /** Runs on every sign-in, so the profile follows changes made at the provider. */
 const syncProfile = internalMutation({
-  args: { provider: vProvider, userId: v.id('users') },
+  args: { method: vMethod, userId: v.id('users') },
   returns: v.null(),
-  handler: async (ctx, { provider, userId }) => {
-    await ctx.db.patch('users', userId, await profileOf(ctx, provider, userId))
+  handler: async (ctx, { method, userId }) => {
+    await ctx.db.patch('users', userId, await profileOf(ctx, method, userId))
     return null
   },
 })

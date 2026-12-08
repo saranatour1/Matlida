@@ -2,7 +2,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, expect, test, vi } from 'vitest'
 import { api } from '../../_generated/api'
 import schema from '../../schema'
-import { modules } from '../../test.setup'
+import { modules, signedInAs } from '../../test.setup'
 
 afterEach(() => {
   vi.unstubAllEnvs()
@@ -18,8 +18,8 @@ const setup = async () => {
     await ctx.db.insert('users', { email: 'bob@example.com' }),
     await ctx.db.insert('users', {}),
   ])
-  const asAda = t.withIdentity({ subject: ada })
-  const asBob = t.withIdentity({ subject: bob })
+  const asAda = await signedInAs(t, ada)
+  const asBob = await signedInAs(t, bob)
   const project = async (who: typeof asAda, name: string) =>
     await who.mutation(api.api.projects.save, {
       name,
@@ -36,7 +36,7 @@ const setup = async () => {
     t,
     asAda,
     asBob,
-    asCal: t.withIdentity({ subject: cal }),
+    asCal: await signedInAs(t, cal),
     adaProject,
     bobProject,
     project,
