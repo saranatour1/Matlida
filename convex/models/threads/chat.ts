@@ -282,6 +282,7 @@ export const runReply = async (
     cutOff,
     language,
     quick,
+    unsaved,
     onText,
     abortSignal,
   }: {
@@ -297,6 +298,8 @@ export const runReply = async (
     language?: Language
     /** On a call: a turn that needs no tools, answered by the quick model. */
     quick?: boolean
+    /** Leaves the reply out of the chat, for the caller to save with `saveReply` if it keeps it. */
+    unsaved?: boolean
     /** Each piece of the reply's text as it streams, with who is replying. */
     onText?: (
       delta: string,
@@ -347,7 +350,9 @@ export const runReply = async (
       ctx,
       { threadId, userId: project.ownerId },
       { promptMessageId, abortSignal },
-      { saveStreamDeltas: true },
+      unsaved
+        ? { storageOptions: { saveMessages: 'none' } }
+        : { saveStreamDeltas: true },
     )
     if (onText) {
       for await (const delta of result.textStream) {
@@ -360,10 +365,12 @@ export const runReply = async (
     // Over the month's budget: the chat says so, and a call reads it out.
     const refused = budgetMessage(error)
     if (!refused) throw error
-    await saveMessage(ctx, components.agent, {
-      threadId,
-      message: { role: 'assistant', content: refused },
-    })
+    if (!unsaved) {
+      await saveMessage(ctx, components.agent, {
+        threadId,
+        message: { role: 'assistant', content: refused },
+      })
+    }
     onText?.(refused, { project, bot })
     text = refused
   }
@@ -378,6 +385,33 @@ export const runReply = async (
     computeMs: Date.now() - started,
   })
   return { text, project, bot }
+}
+
+/** Saves a reply made with `unsaved` to the chat, after the message it answers. */
+export const saveReply = async (
+  ctx: ActionCtx,
+  {
+    threadId,
+    promptMessageId,
+    text,
+    project,
+    bot,
+  }: {
+    threadId: string
+    promptMessageId: string
+    text: string
+    project: Doc<'projects'>
+    bot: Doc<'bots'> | null
+  },
+) => {
+  if (!text) return
+  await saveMessage(ctx, components.agent, {
+    threadId,
+    userId: project.ownerId,
+    promptMessageId,
+    agentName: bot?.name ?? project.name,
+    message: { role: 'assistant', content: text },
+  })
 }
 
 /** Streams the reply from the thread's assistant into the thread. */

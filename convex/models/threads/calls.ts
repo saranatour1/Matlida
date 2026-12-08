@@ -31,7 +31,13 @@ import { getOwnedCall } from '../calls/queries'
 import { turnStatus } from '../calls/table'
 import { getOwnedProject } from '../projects/queries'
 import { gatewayCost } from '../usage/functions'
-import { postMessage, runReply, transcribeClip, zTimeZone } from './chat'
+import {
+  postMessage,
+  runReply,
+  saveReply,
+  transcribeClip,
+  zTimeZone,
+} from './chat'
 import { ensureMainThread } from './functions'
 import { concat, speakWith } from './voice'
 import type { Infer, ObjectType } from 'convex/values'
@@ -485,6 +491,32 @@ const GOODBYE = `Talk soon. ${GOODBYE_WORD}.`
 /** How long a turn waits on whether a quick answer will do. Past it, the assistant answers with its tools. */
 const QUICK_WAIT_MS = 1000
 
+type OnText = NonNullable<Parameters<typeof runReply>[1]['onText']>
+
+/**
+ * Starts a reply whose text is held back until `release` passes it on, all
+ * that came so far first. `drop` stops it and waits for it to end.
+ */
+const startHeld = <T>(
+  start: (onText: OnText) => { done: Promise<T>; stop: () => void },
+) => {
+  const held: Array<Parameters<OnText>> = []
+  let onText: OnText | undefined
+  const run = start((...text) => (onText ? onText(...text) : held.push(text)))
+  run.done.catch(() => undefined)
+  return {
+    release: (to: OnText) => {
+      for (const text of held.splice(0)) to(...text)
+      onText = to
+      return run.done
+    },
+    drop: async () => {
+      run.stop()
+      await run.done.catch(() => undefined)
+    },
+  }
+}
+
 /** The assistant's spoken reply to a call turn. */
 const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   const { userId, callId, liveKey: key } = turn
@@ -504,38 +536,18 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     conversation,
   })
   const scoring = quickScore(ctx, userId, conversation)
-  // Saving what you said and deciding how to answer run side by side.
-  const [said, quickness] = await Promise.all([
-    ctx.runMutation(internal.api.calls.heard, {
-      userId,
-      projectId: turn.projectId,
-      botId: turn.botId,
-      threadId: turn.threadId,
-      callId,
-      liveKey: key,
-      interrupted: turn.interrupted,
-      text: words.text,
-      aiCost: words.aiCost,
-    }),
-    within(scoring, QUICK_WAIT_MS),
-  ])
-  const quick =
-    !said.command &&
-    quickness !== null &&
-    quickness >= JEV_THRESHOLDS.quickReply
-  // Kept once Jev answers, even too late to use, so the wait can be tuned.
-  const routed = said.command
-    ? Promise.resolve(null)
-    : scoring.then((score) =>
-        ctx.runMutation(internal.api.judgments.record, {
-          userId,
-          kind: 'voice_route',
-          model: MODELS.callDecide,
-          scores: { quick: score },
-          outcome:
-            quickness === null ? 'too_slow' : quick ? 'quick' : 'assistant',
-        }),
-      )
+  const deciding = within(scoring, QUICK_WAIT_MS)
+  const said = await ctx.runMutation(internal.api.calls.heard, {
+    userId,
+    projectId: turn.projectId,
+    botId: turn.botId,
+    threadId: turn.threadId,
+    callId,
+    liveKey: key,
+    interrupted: turn.interrupted,
+    text: words.text,
+    aiCost: words.aiCost,
+  })
   const stop = new AbortController()
   const current = async () => {
     if (stop.signal.aborted) return false
@@ -545,11 +557,6 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     })
     if (!still) stop.abort()
     return still
-  }
-  // A newer turn may have started while the reply was being routed.
-  if (!said.current || !(await current())) {
-    await routed
-    return null
   }
   let buffer = ''
   let spoken = 0
@@ -581,6 +588,66 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
       })
     })
   }
+  const speakText: OnText = (delta, who) => {
+    textMs ??= Date.now() - turn.startedAt
+    buffer += delta
+    const ready = takePieces(buffer, { first: spoken === 0, final: false })
+    buffer = ready.rest
+    for (const piece of ready.pieces) say(piece, (who.bot ?? who.project).name)
+  }
+  const reply = (quick: boolean, signal: AbortSignal, onText: OnText) =>
+    runReply(ctx, {
+      threadId: turn.threadId,
+      promptMessageId: said.promptMessageId,
+      command: said.command,
+      timeZone: turn.timeZone,
+      via: 'voice',
+      cutOff: turn.interrupted,
+      language: turn.language as Language | undefined,
+      quick,
+      // Saved once chosen, so one dropped for the assistant leaves no trace.
+      unsaved: quick,
+      abortSignal: signal,
+      onText,
+    })
+  // The quick answer starts as soon as your words are saved, while Jev
+  // decides whether it will do, and is held back until then.
+  const early =
+    said.command || !said.current
+      ? undefined
+      : startHeld((onText) => {
+          const held = new AbortController()
+          stop.signal.addEventListener('abort', () => held.abort())
+          return {
+            done: reply(true, held.signal, onText),
+            stop: () => held.abort(),
+          }
+        })
+  const quickness = said.command ? null : await deciding
+  const quick =
+    !said.command &&
+    quickness !== null &&
+    quickness >= JEV_THRESHOLDS.quickReply
+  if (!quick) await early?.drop()
+  // Kept once Jev answers, even too late to use, so the wait can be tuned.
+  const routed = said.command
+    ? Promise.resolve(null)
+    : scoring.then((score) =>
+        ctx.runMutation(internal.api.judgments.record, {
+          userId,
+          kind: 'voice_route',
+          model: MODELS.callDecide,
+          scores: { quick: score },
+          outcome:
+            quickness === null ? 'too_slow' : quick ? 'quick' : 'assistant',
+        }),
+      )
+  // A newer turn may have started while the reply was being routed.
+  if (!said.current || !(await current())) {
+    await early?.drop()
+    await routed
+    return null
+  }
   let text = ''
   let hangUp = false
   /** "One moment." while the reply is on its way. Without it, the reply still comes. */
@@ -603,30 +670,18 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
         if (spoken === 0 && !stop.signal.aborted) holdOn(said.speaker)
       }, FILLER_AFTER_MS)
   try {
-    const reply = await runReply(ctx, {
-      threadId: turn.threadId,
-      promptMessageId: said.promptMessageId,
-      command: said.command,
-      timeZone: turn.timeZone,
-      via: 'voice',
-      cutOff: turn.interrupted,
-      language: turn.language as Language | undefined,
-      quick,
-      abortSignal: stop.signal,
-      onText: (delta, who) => {
-        textMs ??= Date.now() - turn.startedAt
-        buffer += delta
-        const ready = takePieces(buffer, {
-          first: spoken === 0,
-          final: false,
-        })
-        buffer = ready.rest
-        for (const piece of ready.pieces)
-          say(piece, (who.bot ?? who.project).name)
-      },
-    })
-    text = reply.text
-    const name = (reply.bot ?? reply.project).name
+    const answered = await (quick && early
+      ? early.release(speakText)
+      : reply(false, stop.signal, speakText))
+    if (quick) {
+      await saveReply(ctx, {
+        threadId: turn.threadId,
+        promptMessageId: said.promptMessageId,
+        ...answered,
+      })
+    }
+    text = answered.text
+    const name = (answered.bot ?? answered.project).name
     for (const piece of takePieces(buffer, {
       first: spoken === 0,
       final: true,
