@@ -69,8 +69,8 @@ const setup = async () => {
     guidelines: '',
   })
   /**
-   * One call turn, as the browser starts it, run to the end: the turn's
-   * workflow runs on real timers, so the 10-minute cleanups never fire here.
+   * One call turn, as the browser starts it, run to the end: it runs on
+   * real timers, so the 10-minute cleanups never fire here.
    */
   const talk = async (
     as: typeof asAda,
@@ -338,6 +338,30 @@ test('silence gets no reply', async () => {
     paginationOpts: { numItems: 10, cursor: null },
   })
   expect(page).toEqual([])
+})
+
+test('a turn that fails closes its live turn and says so on the call', async () => {
+  vi.mocked(transcribe).mockRejectedValueOnce(new Error('gateway down'))
+  const { t, asAda, projectId, clip, talk } = await setup()
+  const result = await talk(asAda, { projectId, storageId: await clip() })
+  expect(
+    await asAda.query(api.api.calls.live, { key: result.liveKey }),
+  ).toMatchObject({
+    done: true,
+    error: "Couldn't reach the assistant. Try again.",
+  })
+  expect(
+    await t.run((ctx) => ctx.db.get('calls', result.callId)),
+  ).toMatchObject({ turn: { status: 'failed', note: 'gateway down' } })
+  // Its time running out later changes nothing.
+  await t.mutation(internal.api.calls.turnFinished, {
+    callId: result.callId,
+    liveKey: result.liveKey,
+    error: 'The reply took too long.',
+  })
+  expect(
+    await t.run((ctx) => ctx.db.get('calls', result.callId)),
+  ).toMatchObject({ turn: { status: 'failed', note: 'gateway down' } })
 })
 
 test('a new turn cancels one still running, so only one is ever answered', async () => {

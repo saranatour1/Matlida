@@ -1,4 +1,3 @@
-import { vResultValidator, vWorkflowId } from '@convex-dev/workflow'
 import { zid } from 'convex-helpers/server/zod4'
 import { literals } from 'convex-helpers/validators'
 import { ConvexError, v } from 'convex/values'
@@ -20,7 +19,6 @@ import {
   saidGoodbye,
 } from '../../lib/decide'
 import { zAuthedAction, zAuthedMutation } from '../../lib/functions'
-import { workflow } from '../../lib/workflow'
 import { LANGUAGES, MODELS, VOICES, voiceFor } from '../../lib/models'
 import { takePieces } from '../../lib/sentences'
 import {
@@ -198,7 +196,13 @@ const recordFiller = internalAction({
 /** A turn's statuses while it runs. A new turn cancels one still in them. */
 const RUNNING = new Set(['hearing', 'thinking', 'speaking'])
 
-/** What a call turn's workflow and its steps work from. */
+/**
+ * How long a turn may run before it counts as dead: an action's 10-minute
+ * limit, and a little more. `turnFinished` closes it then if it never did.
+ */
+const TURN_LIMIT_MS = 10 * 60_000 + 30_000
+
+/** What a call turn works from. */
 const turnArgs = {
   userId: v.id('users'),
   projectId: v.id('projects'),
@@ -222,7 +226,7 @@ type TurnArgs = ObjectType<typeof turnArgs>
 
 /**
  * One turn of a call, from the browser once you stop talking: records it as
- * the call's current turn and starts the workflow that answers it. A turn
+ * the call's current turn and schedules `answerTurn`, straight away. A turn
  * still running on the call is cancelled first, so only one ever runs and a
  * reply you talked over stops instead of finishing unheard. The browser
  * watches the live turn `liveKey` for the reply's pieces.
@@ -278,7 +282,13 @@ const startTurn = zAuthedMutation({
     if (callId) {
       const call = await getOwnedCall(ctx, ctx.userId, callId)
       if (call.turn && RUNNING.has(call.turn.status)) {
-        await workflow.cancel(ctx, call.turn.workflowId)
+        // One already running stops itself at its next `isCurrent` check.
+        const job =
+          call.turn.job &&
+          (await ctx.db.system.get('_scheduled_functions', call.turn.job))
+        if (job && job.state.kind === 'pending') {
+          await ctx.scheduler.cancel(job._id)
+        }
         await updateLiveTurn(ctx, {
           key: call.turn.key,
           userId: ctx.userId,
@@ -296,31 +306,51 @@ const startTurn = zAuthedMutation({
     await ctx.scheduler.runAfter(AUDIO_TTL_MS, internal.api.calls.forgetLive, {
       key: turn.liveKey,
     })
-    const workflowId = await workflow.start(
-      ctx,
-      internal.api.calls.runTurn,
-      { ...turn, userId: ctx.userId, threadId, callId, startedAt: Date.now() },
+    const job = await ctx.scheduler.runAfter(0, internal.api.calls.answerTurn, {
+      ...turn,
+      userId: ctx.userId,
+      threadId,
+      callId,
+      startedAt: Date.now(),
+    })
+    await ctx.scheduler.runAfter(
+      TURN_LIMIT_MS,
+      internal.api.calls.turnFinished,
       {
-        onComplete: internal.api.calls.turnFinished,
-        context: { callId, liveKey: turn.liveKey, userId: ctx.userId },
+        callId,
+        liveKey: turn.liveKey,
+        error: 'The reply took too long.',
       },
     )
     await ctx.db.patch('calls', callId, {
-      turn: { key: turn.liveKey, workflowId, status: 'hearing' },
+      turn: { key: turn.liveKey, job, status: 'hearing' },
     })
     return { callId, threadId }
   },
 })
 
-const runTurn = workflow
-  .define({ args: turnArgs })
-  .handler(async (step, turn): Promise<void> => {
-    await step.runAction(
-      turn.fast ? internal.api.calls.fastStep : internal.api.calls.turnStep,
-      turn,
-      { retry: false },
-    )
-  })
+/**
+ * Answers a call turn: Fast voice or the assistant. However it ends,
+ * `turnFinished` closes it, so the browser never waits on a turn that died.
+ */
+const answerTurn = internalAction({
+  args: turnArgs,
+  returns: v.null(),
+  handler: async (ctx, turn) => {
+    const finished = { callId: turn.callId, liveKey: turn.liveKey }
+    try {
+      await (turn.fast ? fastTurn(ctx, turn) : replyTo(ctx, turn))
+    } catch (error) {
+      await ctx.runMutation(internal.api.calls.turnFinished, {
+        ...finished,
+        error: error instanceof Error ? error.message : String(error),
+      })
+      throw error
+    }
+    await ctx.runMutation(internal.api.calls.turnFinished, finished)
+    return null
+  },
+})
 
 /** What the turn's clip says. When nothing, the live turn is closed and the result is empty. */
 const hearTurn = async (ctx: ActionCtx, turn: TurnArgs) => {
@@ -455,225 +485,222 @@ const GOODBYE = `Talk soon. ${GOODBYE_WORD}.`
 /** How long a turn waits on whether a quick answer will do. Past it, the assistant answers with its tools. */
 const QUICK_WAIT_MS = 1000
 
-const turnStep = internalAction({
-  args: turnArgs,
-  returns: v.null(),
-  handler: async (ctx, turn) => {
-    const { userId, callId, liveKey: key } = turn
-    const queueMs = Date.now() - turn.startedAt
-    // Read while it's still hearing you, so deciding how to answer starts as soon as your words are in.
-    const earlier = ctx.runQuery(internal.api.calls.conversation, { callId })
-    earlier.catch(() => undefined)
-    const words = await hearTurn(ctx, turn)
-    if (!words.text) return null
-    const heardMs = Date.now() - turn.startedAt
-    const conversation = [
-      ...(await earlier),
-      { role: 'user' as const, text: words.text },
-    ]
-    const judging = hangUpScore(ctx, userId, {
-      about: OPEN_CALL,
-      conversation,
-    })
-    const scoring = quickScore(ctx, userId, conversation)
-    // Saving what you said and deciding how to answer run side by side.
-    const [said, quickness] = await Promise.all([
-      ctx.runMutation(internal.api.calls.heard, {
-        userId,
-        projectId: turn.projectId,
-        botId: turn.botId,
-        threadId: turn.threadId,
-        callId,
-        liveKey: key,
-        interrupted: turn.interrupted,
-        text: words.text,
-        aiCost: words.aiCost,
-      }),
-      within(scoring, QUICK_WAIT_MS),
-    ])
-    const quick =
-      !said.command &&
-      quickness !== null &&
-      quickness >= JEV_THRESHOLDS.quickReply
-    // Kept once Jev answers, even too late to use, so the wait can be tuned.
-    const routed = said.command
-      ? Promise.resolve(null)
-      : scoring.then((score) =>
-          ctx.runMutation(internal.api.judgments.record, {
-            userId,
-            kind: 'voice_route',
-            model: MODELS.callDecide,
-            scores: { quick: score },
-            outcome:
-              quickness === null ? 'too_slow' : quick ? 'quick' : 'assistant',
-          }),
-        )
-    const stop = new AbortController()
-    const current = async () => {
-      if (stop.signal.aborted) return false
-      const still: boolean = await ctx.runQuery(internal.api.calls.isCurrent, {
-        callId,
-        key,
-      })
-      if (!still) stop.abort()
-      return still
-    }
-    // A newer turn may have started while the reply was being routed.
-    if (!said.current || !(await current())) {
-      await routed
-      return null
-    }
-    let buffer = ''
-    let spoken = 0
-    let textMs: number | undefined
-    let firstMs: number | undefined
-    let speaking = Promise.resolve()
-    const say = (piece: string, name: string) => {
-      const text = piece.slice(0, MAX_SPOKEN - spoken)
-      if (!text || stop.signal.aborted) return
-      spoken += text.length
-      const audio = synthesize(ctx, userId, text, turn.voice ?? voiceFor(name))
-      audio.catch(() => undefined)
-      speaking = speaking.then(async () => {
-        const spokenAudio = await audio
-        if (!(await current())) return
-        const ready = await store(ctx, spokenAudio)
-        if (firstMs === undefined) {
-          firstMs = Date.now() - turn.startedAt
-          await ctx.runMutation(internal.api.calls.setTurn, {
-            callId,
-            key,
-            status: 'speaking',
-          })
-        }
-        await ctx.runMutation(internal.api.calls.updateLive, {
-          key,
+/** The assistant's spoken reply to a call turn. */
+const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
+  const { userId, callId, liveKey: key } = turn
+  const queueMs = Date.now() - turn.startedAt
+  // Read while it's still hearing you, so deciding how to answer starts as soon as your words are in.
+  const earlier = ctx.runQuery(internal.api.calls.conversation, { callId })
+  earlier.catch(() => undefined)
+  const words = await hearTurn(ctx, turn)
+  if (!words.text) return null
+  const heardMs = Date.now() - turn.startedAt
+  const conversation = [
+    ...(await earlier),
+    { role: 'user' as const, text: words.text },
+  ]
+  const judging = hangUpScore(ctx, userId, {
+    about: OPEN_CALL,
+    conversation,
+  })
+  const scoring = quickScore(ctx, userId, conversation)
+  // Saving what you said and deciding how to answer run side by side.
+  const [said, quickness] = await Promise.all([
+    ctx.runMutation(internal.api.calls.heard, {
+      userId,
+      projectId: turn.projectId,
+      botId: turn.botId,
+      threadId: turn.threadId,
+      callId,
+      liveKey: key,
+      interrupted: turn.interrupted,
+      text: words.text,
+      aiCost: words.aiCost,
+    }),
+    within(scoring, QUICK_WAIT_MS),
+  ])
+  const quick =
+    !said.command &&
+    quickness !== null &&
+    quickness >= JEV_THRESHOLDS.quickReply
+  // Kept once Jev answers, even too late to use, so the wait can be tuned.
+  const routed = said.command
+    ? Promise.resolve(null)
+    : scoring.then((score) =>
+        ctx.runMutation(internal.api.judgments.record, {
           userId,
-          piece: { text, ...ready },
-        })
-      })
-    }
-    let text = ''
-    let hangUp = false
-    /** "One moment." while the reply is on its way. Without it, the reply still comes. */
-    const holdOn = (name: string) => {
-      const ready = fillerAudio(ctx, userId, turn.voice ?? voiceFor(name))
-      ready.catch(() => undefined)
-      speaking = speaking.then(async () => {
-        const kept = await ready.catch(() => null)
-        if (!kept || !(await current())) return
-        await ctx.runMutation(internal.api.calls.updateLive, {
-          key,
-          userId,
-          piece: { text: FILLER, ...kept },
-        })
-      })
-    }
-    const holding = quick
-      ? undefined
-      : setTimeout(() => {
-          if (spoken === 0 && !stop.signal.aborted) holdOn(said.speaker)
-        }, FILLER_AFTER_MS)
-    try {
-      const reply = await runReply(ctx, {
-        threadId: turn.threadId,
-        promptMessageId: said.promptMessageId,
-        command: said.command,
-        timeZone: turn.timeZone,
-        via: 'voice',
-        cutOff: turn.interrupted,
-        language: turn.language as Language | undefined,
-        quick,
-        abortSignal: stop.signal,
-        onText: (delta, who) => {
-          textMs ??= Date.now() - turn.startedAt
-          buffer += delta
-          const ready = takePieces(buffer, {
-            first: spoken === 0,
-            final: false,
-          })
-          buffer = ready.rest
-          for (const piece of ready.pieces)
-            say(piece, (who.bot ?? who.project).name)
-        },
-      })
-      text = reply.text
-      const name = (reply.bot ?? reply.project).name
-      for (const piece of takePieces(buffer, {
-        first: spoken === 0,
-        final: true,
-      }).pieces) {
-        say(piece, name)
-      }
-      const goodbye = saidGoodbye(text.trim())
-      const over = (await judging) >= JEV_THRESHOLDS.hangUp
-      if (text.trim() && !stop.signal.aborted) {
-        hangUp = goodbye || over
-        const english = (turn.language ?? 'en') === 'en'
-        if (over && !goodbye && english) {
-          say(GOODBYE, name)
-          text = `${text.trim()} ${GOODBYE}`
-        }
-        await speaking
-        await ctx.runMutation(internal.api.judgments.record, {
-          userId,
-          kind: 'hang_up',
+          kind: 'voice_route',
           model: MODELS.callDecide,
-          scores: { over: await judging },
-          outcome: goodbye ? 'said_goodbye' : over ? 'hung_up' : 'kept_talking',
+          scores: { quick: score },
+          outcome:
+            quickness === null ? 'too_slow' : quick ? 'quick' : 'assistant',
+        }),
+      )
+  const stop = new AbortController()
+  const current = async () => {
+    if (stop.signal.aborted) return false
+    const still: boolean = await ctx.runQuery(internal.api.calls.isCurrent, {
+      callId,
+      key,
+    })
+    if (!still) stop.abort()
+    return still
+  }
+  // A newer turn may have started while the reply was being routed.
+  if (!said.current || !(await current())) {
+    await routed
+    return null
+  }
+  let buffer = ''
+  let spoken = 0
+  let textMs: number | undefined
+  let firstMs: number | undefined
+  let speaking = Promise.resolve()
+  const say = (piece: string, name: string) => {
+    const text = piece.slice(0, MAX_SPOKEN - spoken)
+    if (!text || stop.signal.aborted) return
+    spoken += text.length
+    const audio = synthesize(ctx, userId, text, turn.voice ?? voiceFor(name))
+    audio.catch(() => undefined)
+    speaking = speaking.then(async () => {
+      const spokenAudio = await audio
+      if (!(await current())) return
+      const ready = await store(ctx, spokenAudio)
+      if (firstMs === undefined) {
+        firstMs = Date.now() - turn.startedAt
+        await ctx.runMutation(internal.api.calls.setTurn, {
+          callId,
+          key,
+          status: 'speaking',
         })
       }
-      await speaking
-    } catch (error) {
-      // A newer turn stopped this one: nothing more to say.
-      if (!stop.signal.aborted) throw error
-    } finally {
-      clearTimeout(holding)
-      await speaking.catch(() => undefined)
       await ctx.runMutation(internal.api.calls.updateLive, {
         key,
         userId,
-        done: true,
-        ...(hangUp && !stop.signal.aborted ? { hangUp: true } : {}),
+        piece: { text, ...ready },
       })
-      if (text.trim() && !stop.signal.aborted) {
-        await ctx.runMutation(internal.api.calls.addLine, {
-          callId,
-          projectId: turn.projectId,
-          threadId: turn.threadId,
-          who: 'them',
-          text,
-          ms: Date.now() - turn.startedAt,
-          queueMs,
-          heardMs,
-          textMs,
-          firstMs,
+    })
+  }
+  let text = ''
+  let hangUp = false
+  /** "One moment." while the reply is on its way. Without it, the reply still comes. */
+  const holdOn = (name: string) => {
+    const ready = fillerAudio(ctx, userId, turn.voice ?? voiceFor(name))
+    ready.catch(() => undefined)
+    speaking = speaking.then(async () => {
+      const kept = await ready.catch(() => null)
+      if (!kept || !(await current())) return
+      await ctx.runMutation(internal.api.calls.updateLive, {
+        key,
+        userId,
+        piece: { text: FILLER, ...kept },
+      })
+    })
+  }
+  const holding = quick
+    ? undefined
+    : setTimeout(() => {
+        if (spoken === 0 && !stop.signal.aborted) holdOn(said.speaker)
+      }, FILLER_AFTER_MS)
+  try {
+    const reply = await runReply(ctx, {
+      threadId: turn.threadId,
+      promptMessageId: said.promptMessageId,
+      command: said.command,
+      timeZone: turn.timeZone,
+      via: 'voice',
+      cutOff: turn.interrupted,
+      language: turn.language as Language | undefined,
+      quick,
+      abortSignal: stop.signal,
+      onText: (delta, who) => {
+        textMs ??= Date.now() - turn.startedAt
+        buffer += delta
+        const ready = takePieces(buffer, {
+          first: spoken === 0,
+          final: false,
         })
-      }
-      // Waited on last: a late routing score shouldn't hold up the turn.
-      await routed
+        buffer = ready.rest
+        for (const piece of ready.pieces)
+          say(piece, (who.bot ?? who.project).name)
+      },
+    })
+    text = reply.text
+    const name = (reply.bot ?? reply.project).name
+    for (const piece of takePieces(buffer, {
+      first: spoken === 0,
+      final: true,
+    }).pieces) {
+      say(piece, name)
     }
-    return null
-  },
-})
+    const goodbye = saidGoodbye(text.trim())
+    const over = (await judging) >= JEV_THRESHOLDS.hangUp
+    if (text.trim() && !stop.signal.aborted) {
+      hangUp = goodbye || over
+      const english = (turn.language ?? 'en') === 'en'
+      if (over && !goodbye && english) {
+        say(GOODBYE, name)
+        text = `${text.trim()} ${GOODBYE}`
+      }
+      await speaking
+      await ctx.runMutation(internal.api.judgments.record, {
+        userId,
+        kind: 'hang_up',
+        model: MODELS.callDecide,
+        scores: { over: await judging },
+        outcome: goodbye ? 'said_goodbye' : over ? 'hung_up' : 'kept_talking',
+      })
+    }
+    await speaking
+  } catch (error) {
+    // A newer turn stopped this one: nothing more to say.
+    if (!stop.signal.aborted) throw error
+  } finally {
+    clearTimeout(holding)
+    await speaking.catch(() => undefined)
+    await ctx.runMutation(internal.api.calls.updateLive, {
+      key,
+      userId,
+      done: true,
+      ...(hangUp && !stop.signal.aborted ? { hangUp: true } : {}),
+    })
+    if (text.trim() && !stop.signal.aborted) {
+      await ctx.runMutation(internal.api.calls.addLine, {
+        callId,
+        projectId: turn.projectId,
+        threadId: turn.threadId,
+        who: 'them',
+        text,
+        ms: Date.now() - turn.startedAt,
+        queueMs,
+        heardMs,
+        textMs,
+        firstMs,
+      })
+    }
+    // Waited on last: a late routing score shouldn't hold up the turn.
+    await routed
+  }
+}
 
 /**
- * When a turn's workflow ends, however it ended: its live turn is closed, so
+ * When a turn ends, with `error` when it failed: its live turn is closed, so
  * the browser never waits on a turn that died, and the call's status says how
- * it went, unless a newer turn took over.
+ * it went, unless a newer turn took over. Also run when a turn's time is up,
+ * which only fails one still running.
  */
 const turnFinished = internalMutation({
   args: {
-    workflowId: vWorkflowId,
-    result: vResultValidator,
-    context: v.object({
-      callId: v.id('calls'),
-      liveKey: v.string(),
-      userId: v.id('users'),
-    }),
+    callId: v.id('calls'),
+    liveKey: v.string(),
+    error: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, { result, context: { callId, liveKey } }) => {
+  handler: async (ctx, { callId, liveKey, error }) => {
+    const call = await ctx.db.get('calls', callId)
+    if (call?.turn?.key === liveKey && !RUNNING.has(call.turn.status)) {
+      return null
+    }
     const live = await ctx.db
       .query('liveTurns')
       .withIndex('by_key', (q) => q.eq('key', liveKey))
@@ -681,21 +708,15 @@ const turnFinished = internalMutation({
     if (live && !live.done) {
       await ctx.db.patch('liveTurns', live._id, {
         done: true,
-        ...(result.kind === 'failed'
-          ? { error: "Couldn't reach the assistant. Try again." }
-          : {}),
+        ...(error ? { error: "Couldn't reach the assistant. Try again." } : {}),
       })
     }
     await setStatus(
       ctx,
       callId,
       liveKey,
-      result.kind === 'success'
-        ? 'done'
-        : result.kind === 'failed'
-          ? 'failed'
-          : 'canceled',
-      result.kind === 'failed' ? result.error.slice(0, 300) : undefined,
+      error ? 'failed' : 'done',
+      error?.slice(0, 300),
     )
     return null
   },
@@ -710,15 +731,6 @@ const PIECE_BYTES = PCM_RATE * 2 * 2
  * voice, cut into pieces as it streams so it starts playing early. Saved to
  * the chat and the call's transcript like any turn. No tools.
  */
-const fastStep = internalAction({
-  args: turnArgs,
-  returns: v.null(),
-  handler: async (ctx, turn) => {
-    await fastTurn(ctx, turn)
-    return null
-  },
-})
-
 const fastTurn = async (ctx: ActionCtx, fast: TurnArgs) => {
   const { userId, callId, liveKey: key } = fast
   const queueMs = Date.now() - fast.startedAt
@@ -885,11 +897,9 @@ export const callsApi = {
   recordFiller,
   answer,
   startTurn,
-  runTurn,
-  turnStep,
+  answerTurn,
   heard,
   setTurn,
   isCurrent,
-  fastStep,
   turnFinished,
 }
