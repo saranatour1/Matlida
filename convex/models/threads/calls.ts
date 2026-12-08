@@ -432,7 +432,8 @@ const turnStep = internalAction({
       if (!still) stop.abort()
       return still
     }
-    if (!said.current) {
+    // A newer turn may have started while the reply was being routed.
+    if (!said.current || !(await current())) {
       await routed
       return null
     }
@@ -536,7 +537,6 @@ const turnStep = internalAction({
       if (!stop.signal.aborted) throw error
     } finally {
       clearTimeout(holding)
-      await routed
       await speaking.catch(() => undefined)
       await ctx.runMutation(internal.api.calls.updateLive, {
         key,
@@ -558,6 +558,8 @@ const turnStep = internalAction({
           firstMs,
         })
       }
+      // Waited on last: a late routing score shouldn't hold up the turn.
+      await routed
     }
     return null
   },
