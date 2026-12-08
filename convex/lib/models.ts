@@ -7,14 +7,12 @@ export const MODELS = {
   research: 'perplexity/sonar-pro',
   transcription: 'openai/whisper-large-v3-turbo',
   speech: 'hexgrad/kokoro-82m',
-  /** Hears and answers in voice in one request, for Fast voice. */
+  /** Hears and answers in voice in one request: the live answer on calls, and phone calls. */
   audioChat: 'openai/gpt-audio-mini',
   /** TypeSafe's Jev, for `decide`: typed picks with probabilities. */
   decide: '~typesafe/jev-latest',
   /** OpenAI's Decisions model, for calls: whether a turn needs the assistant's tools, and whether to hang up. */
   callDecide: 'openai/gpt-6-luna-decisions',
-  /** Answers what needs no tools on a call, so the reply starts sooner. */
-  quickVoice: 'anthropic/claude-haiku-5.5',
   image: 'openai/gpt-image-1',
   video: 'google/veo-3.1-fast',
 } as const
@@ -52,14 +50,7 @@ export const JOBS = {
     name: 'Call decisions',
     model: 'GPT-6 Luna Decisions',
     maker: 'OpenAI',
-    note: 'On calls, as soon as you’ve spoken: whether a quick answer will do or the assistant needs its tools, and whether to hang up after the reply.',
-  },
-  quickVoice: {
-    group: 'Voice',
-    name: 'Quick answers on calls',
-    model: 'Claude Haiku 5.5',
-    maker: 'Anthropic',
-    note: 'Small talk and anything answered from the conversation, with no tools, so the reply starts sooner. The rest goes to the assistant’s own model.',
+    note: 'On calls, as soon as you’ve spoken: whether the live answer will do or the assistant needs its tools, and whether to hang up after the reply.',
   },
   search: {
     group: 'Looking things up',
@@ -91,10 +82,10 @@ export const JOBS = {
   },
   audioChat: {
     group: 'Voice',
-    name: 'Fast voice',
+    name: 'Live answers on calls',
     model: 'GPT Audio mini',
     maker: 'OpenAI',
-    note: 'Hears you and answers in voice in one step, when Fast voice is on. No tools.',
+    note: 'Hears you and answers in voice in one step, as soon as you stop talking. It plays when no tools are needed; the rest goes to the assistant’s own model. Also speaks on phone calls you dial out.',
   },
   image: {
     group: 'Images and video',

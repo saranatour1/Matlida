@@ -26,19 +26,16 @@ import {
   getCallSpeed,
   getCallVoice,
   getCallVolume,
-  getFastVoice,
   saveCallAudioVoice,
   saveCallLanguage,
   saveCallSpeed,
   saveCallVoice,
   saveCallVolume,
-  saveFastVoice,
   useCallAudioVoice,
   useCallLanguage,
   useCallSpeed,
   useCallVoice,
   useCallVolume,
-  useFastVoice,
 } from '~/hooks/use-call-settings'
 
 import { useUpload } from '~/hooks/use-upload'
@@ -244,7 +241,6 @@ function useVoiceCall({
       })
     }
     try {
-      const fast = getFastVoice()
       // A URL fetched ahead can have expired on a long pause: then get a fresh one.
       const storageId = await upload(clip, s.uploadUrl).catch(() =>
         upload(clip),
@@ -264,9 +260,8 @@ function useVoiceCall({
         callId: s.callId,
         interrupted: cutOff || undefined,
         liveKey,
-        fast: fast || undefined,
-        voice: fast ? undefined : pick<CallVoice>(getCallVoice()),
-        audioVoice: fast ? pick<AudioVoice>(getCallAudioVoice()) : undefined,
+        voice: pick<CallVoice>(getCallVoice()),
+        audioVoice: pick<AudioVoice>(getCallAudioVoice()),
         language: pick<Language>(getCallLanguage()),
       })
       // The user may have hung up while we waited.
@@ -739,48 +734,47 @@ export function CallPill() {
 }
 
 /**
- * The call's voice, speed and language, kept on this browser. The voice list
- * follows Fast voice, which has voices of its own. Changes apply from the
- * next thing the assistant says; the speed applies to what's playing too.
+ * The call's voices, speed and language, kept on this browser. The live
+ * answer's model has voices of its own, so it gets its own row. Changes apply
+ * from the next thing the assistant says; the speed applies to what's
+ * playing too.
  */
 function CallSettings({ onSpeed }: { onSpeed: (speed: number) => void }) {
-  const fast = useFastVoice()
   const voice = useCallVoice()
   const audioVoice = useCallAudioVoice()
   const speed = useCallSpeed()
   const language = useCallLanguage()
   return (
-    <dl className="flex flex-col divide-y border-b text-sm">
+    <dl className="flex flex-col divide-y text-sm">
       <SettingRow label="Voice">
-        {fast ? (
-          <select
-            aria-label="Voice"
-            value={audioVoice}
-            onChange={(e) => saveCallAudioVoice(e.target.value)}
-            className={SELECT}
-          >
-            <option value="">Their own</option>
-            {AUDIO_VOICES.map((v) => (
-              <option key={v} value={v}>
-                {audioVoiceName(v)}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <select
-            aria-label="Voice"
-            value={voice}
-            onChange={(e) => saveCallVoice(e.target.value)}
-            className={SELECT}
-          >
-            <option value="">Their own</option>
-            {VOICES.map((v) => (
-              <option key={v} value={v}>
-                {VOICE_NAMES[v]}
-              </option>
-            ))}
-          </select>
-        )}
+        <select
+          aria-label="Voice"
+          value={voice}
+          onChange={(e) => saveCallVoice(e.target.value)}
+          className={SELECT}
+        >
+          <option value="">Their own</option>
+          {VOICES.map((v) => (
+            <option key={v} value={v}>
+              {VOICE_NAMES[v]}
+            </option>
+          ))}
+        </select>
+      </SettingRow>
+      <SettingRow label="Live voice">
+        <select
+          aria-label="Live voice"
+          value={audioVoice}
+          onChange={(e) => saveCallAudioVoice(e.target.value)}
+          className={SELECT}
+        >
+          <option value="">Their own</option>
+          {AUDIO_VOICES.map((v) => (
+            <option key={v} value={v}>
+              {audioVoiceName(v)}
+            </option>
+          ))}
+        </select>
       </SettingRow>
       <SettingRow label="Speed">
         <select
@@ -830,29 +824,6 @@ function SettingRow({
       <dt className="text-muted-foreground">{label}</dt>
       <dd>{children}</dd>
     </div>
-  )
-}
-
-/** The Fast voice switch: quicker spoken answers from an audio chat model, without tools. */
-function FastVoice() {
-  const fast = useFastVoice()
-  return (
-    <label className="flex items-start gap-2 text-sm">
-      <input
-        type="checkbox"
-        role="switch"
-        checked={fast}
-        onChange={(e) => saveFastVoice(e.target.checked)}
-        className="mt-1 accent-primary"
-      />
-      <span>
-        Fast voice
-        <span className="block text-xs text-muted-foreground">
-          Answers sooner, but can’t set reminders, search or use other tools on
-          the call.
-        </span>
-      </span>
-    </label>
   )
 }
 
@@ -972,11 +943,8 @@ export function VoiceBar() {
       <Captions lines={call.lines} name={caller.name} />
       <VolumeBar volume={call.volume} onChange={call.setVolume} />
       {settingsOpen && (
-        <div className="flex flex-col gap-3 overflow-hidden rounded-xl border">
+        <div className="overflow-hidden rounded-xl border">
           <CallSettings onSpeed={call.setSpeed} />
-          <div className="px-4 pb-3">
-            <FastVoice />
-          </div>
         </div>
       )}
       <div className="flex justify-center gap-3">

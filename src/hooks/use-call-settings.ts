@@ -1,8 +1,7 @@
 import * as React from 'react'
 
-/** Call settings kept on this browser: the volume, Fast voice, the voice, the speed and the language. */
+/** Call settings kept on this browser: the volume, the voices, the speed and the language. */
 const VOLUME = 'matilda:call-volume'
-const FAST = 'matilda:fast-voice'
 const VOICE = 'matilda:call-voice'
 const AUDIO_VOICE = 'matilda:call-audio-voice'
 const SPEED = 'matilda:call-speed'
@@ -62,26 +61,13 @@ export const useCallVolume = () => {
   return React.useSyncExternalStore(subscribe, getCallVolume, () => 1)
 }
 
-/** Whether calls use Fast voice: an audio chat model, quicker but without tools. */
-export const getFastVoice = () => {
-  return read(FAST) === 'on'
-}
-
-export const saveFastVoice = (on: boolean) => {
-  save(FAST, on ? 'on' : 'off')
-}
-
-export const useFastVoice = () => {
-  return React.useSyncExternalStore(subscribe, getFastVoice, () => false)
-}
-
 /** The call's voice: a Kokoro voice id, or '' for the assistant's own. */
 export const getCallVoice = () => read(VOICE) ?? ''
 export const saveCallVoice = (voice: string) => save(VOICE, voice)
 export const useCallVoice = () =>
   React.useSyncExternalStore(subscribe, getCallVoice, () => '')
 
-/** The same for Fast voice, which has its own voices. */
+/** The same for the live answer, whose model has its own voices. */
 export const getCallAudioVoice = () => read(AUDIO_VOICE) ?? ''
 export const saveCallAudioVoice = (voice: string) => save(AUDIO_VOICE, voice)
 export const useCallAudioVoice = () =>

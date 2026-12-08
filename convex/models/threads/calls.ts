@@ -41,11 +41,12 @@ import {
   postMessage,
   runReply,
   saveReply,
-  transcribeClip,
+  takeClip,
+  transcribeBytes,
   zTimeZone,
 } from './chat'
 import { ensureMainThread } from './functions'
-import { concat, speakWith } from './voice'
+import { answerAloud, concat } from './voice'
 import type { Infer, ObjectType } from 'convex/values'
 import type { ActionCtx, Id, MutationCtx } from '../../lib/ctx'
 import type { Language } from '../../lib/models'
@@ -109,7 +110,8 @@ const synthesize = async (
   return audio
 }
 
-type Speech = Awaited<ReturnType<typeof synthesize>>
+/** Audio to play: from the speech model, or the live answer's PCM as a WAV. */
+type Speech = { uint8Array: Uint8Array; mediaType: string }
 
 /**
  * Past this, a reply's first piece is voiced a second time and whichever
@@ -242,7 +244,6 @@ const turnArgs = {
   startedAt: v.number(),
   timeZone: v.optional(v.string()),
   interrupted: v.optional(v.boolean()),
-  fast: v.optional(v.boolean()),
   voice: v.optional(literals(...VOICES)),
   audioVoice: v.optional(literals(...AUDIO_VOICES)),
   /** An ISO 639-1 code, checked by `startTurn`. */
@@ -269,11 +270,9 @@ const startTurn = zAuthedMutation({
     interrupted: z.boolean().optional(),
     /** The live turn to fill: made by the browser so it can watch from the start. */
     liveKey: z.string().min(8).max(64),
-    /** Fast voice: one audio chat model hears and answers, without tools. The recording is a WAV. */
-    fast: z.boolean().optional(),
     /** A voice picked in the call's settings, instead of the assistant's own. */
     voice: z.enum(VOICES).optional(),
-    /** The same, for Fast voice, which has its own voices. */
+    /** The same, for the live answer, whose model has its own voices. */
     audioVoice: z.enum(AUDIO_VOICES).optional(),
     /** The language to hear and speak, as an ISO 639-1 code. Unset means whatever you speak. */
     language: z
@@ -289,20 +288,18 @@ const startTurn = zAuthedMutation({
     // The reply goes to the assistant's one thread, whatever the call started on.
     const threadId = await ensureMainThread(ctx, project, bot)
     // Voice this call's "One moment." before it's needed, if it never was.
-    if (!turn.fast) {
-      const voice = turn.voice ?? voiceFor((bot ?? project).name)
-      const kept = await ctx.db
-        .query('fillers')
-        .withIndex('by_voice_and_text', (q) =>
-          q.eq('voice', voice).eq('text', FILLER),
-        )
-        .first()
-      if (!kept) {
-        await ctx.scheduler.runAfter(0, internal.api.calls.recordFiller, {
-          userId: ctx.userId,
-          voice,
-        })
-      }
+    const voice = turn.voice ?? voiceFor((bot ?? project).name)
+    const kept = await ctx.db
+      .query('fillers')
+      .withIndex('by_voice_and_text', (q) =>
+        q.eq('voice', voice).eq('text', FILLER),
+      )
+      .first()
+    if (!kept) {
+      await ctx.scheduler.runAfter(0, internal.api.calls.recordFiller, {
+        userId: ctx.userId,
+        voice,
+      })
     }
     let callId = given
     if (callId) {
@@ -356,7 +353,7 @@ const startTurn = zAuthedMutation({
 })
 
 /**
- * Answers a call turn: Fast voice or the assistant. However it ends,
+ * Answers a call turn. However it ends,
  * `turnFinished` closes it, so the browser never waits on a turn that died.
  */
 const answerTurn = internalAction({
@@ -365,7 +362,7 @@ const answerTurn = internalAction({
   handler: async (ctx, turn) => {
     const finished = { callId: turn.callId, liveKey: turn.liveKey }
     try {
-      await (turn.fast ? fastTurn(ctx, turn) : replyTo(ctx, turn))
+      await replyTo(ctx, turn)
     } catch (error) {
       await ctx.runMutation(internal.api.calls.turnFinished, {
         ...finished,
@@ -385,12 +382,15 @@ const answerTurn = internalAction({
 const HEAR_AGAIN_MS = 1500
 
 /** What the turn's clip says. When nothing, the live turn is closed and the result is empty. */
-const hearTurn = async (ctx: ActionCtx, turn: TurnArgs) => {
-  const heard = await transcribeClip(
-    ctx,
-    turn.userId,
-    turn.storageId,
-    turn.language as Language | undefined,
+const hearTurn = async (ctx: ActionCtx, turn: TurnArgs, clip: Uint8Array) => {
+  const heard = await hedged(
+    () =>
+      transcribeBytes(
+        ctx,
+        turn.userId,
+        clip,
+        turn.language as Language | undefined,
+      ),
     HEAR_AGAIN_MS,
   )
   if (!heard.text) {
@@ -522,22 +522,25 @@ const GOODBYE = `Talk soon. ${GOODBYE_WORD}.`
 const QUICK_WAIT_MS = 1000
 
 type OnText = NonNullable<Parameters<typeof runReply>[1]['onText']>
+type OnAudio = (pcm: Uint8Array, transcript: string) => void
 
 /**
- * Starts a reply whose text is held back until `release` passes it on, all
- * that came so far first. `drop` stops it and waits for it to end.
+ * Starts the live answer with its audio held back until `release` passes it
+ * on, all that came so far first. `drop` stops it and waits for it to end.
  */
 const startHeld = <T>(
-  start: (onText: OnText) => { done: Promise<T>; stop: () => void },
+  start: (onAudio: OnAudio) => { done: Promise<T>; stop: () => void },
 ) => {
-  const held: Array<Parameters<OnText>> = []
-  let onText: OnText | undefined
-  const run = start((...text) => (onText ? onText(...text) : held.push(text)))
+  const held: Array<Parameters<OnAudio>> = []
+  let onAudio: OnAudio | undefined
+  const run = start((...audio) =>
+    onAudio ? onAudio(...audio) : held.push(audio),
+  )
   run.done.catch(() => undefined)
   return {
-    release: (to: OnText) => {
-      for (const text of held.splice(0)) to(...text)
-      onText = to
+    release: (to: OnAudio) => {
+      for (const audio of held.splice(0)) to(...audio)
+      onAudio = to
       return run.done
     },
     drop: async () => {
@@ -547,15 +550,56 @@ const startHeld = <T>(
   }
 }
 
-/** The assistant's spoken reply to a call turn. */
+/** Seconds of live answer audio per piece: a short first one so it starts soon, then longer ones. */
+const FIRST_PIECE_BYTES = PCM_RATE * 2 * 0.6
+const PIECE_BYTES = PCM_RATE * 2 * 2
+
+/**
+ * The spoken reply to a call turn. The live answer (`answerAloud`) starts on
+ * the clip at once, held back while it's transcribed and Jev decides whether
+ * it will do: then it plays, or it's dropped for the assistant, who answers
+ * with its tools and is voiced sentence by sentence.
+ */
 const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
   const { userId, callId, liveKey: key } = turn
   const queueMs = Date.now() - turn.startedAt
+  const clip = await takeClip(ctx, turn.storageId)
+  const stop = new AbortController()
+  const live = startHeld((onAudio) => {
+    const held = new AbortController()
+    stop.signal.addEventListener('abort', () => held.abort())
+    return {
+      done: answerAloud(
+        ctx,
+        {
+          userId,
+          projectId: turn.projectId,
+          botId: turn.botId,
+          clip,
+          timeZone: turn.timeZone,
+          cutOff: turn.interrupted,
+          voice: turn.audioVoice,
+          language: turn.language as Language | undefined,
+        },
+        onAudio,
+        held.signal,
+      ),
+      stop: () => held.abort(),
+    }
+  })
   // Read while it's still hearing you, so deciding how to answer starts as soon as your words are in.
   const earlier = ctx.runQuery(internal.api.calls.conversation, { callId })
   earlier.catch(() => undefined)
-  const words = await hearTurn(ctx, turn)
-  if (!words.text) return null
+  const words = await hearTurn(ctx, turn, clip).catch(
+    async (error: unknown) => {
+      await live.drop()
+      throw error
+    },
+  )
+  if (!words.text) {
+    await live.drop()
+    return null
+  }
   const heardMs = Date.now() - turn.startedAt
   const conversation = [
     ...(await earlier),
@@ -578,7 +622,6 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     text: words.text,
     aiCost: words.aiCost,
   })
-  const stop = new AbortController()
   const current = async () => {
     if (stop.signal.aborted) return false
     const still: boolean = await ctx.runQuery(internal.api.calls.isCurrent, {
@@ -588,22 +631,16 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     if (!still) stop.abort()
     return still
   }
-  let buffer = ''
   let spoken = 0
   let textMs: number | undefined
   let firstMs: number | undefined
   let speaking = Promise.resolve()
-  /** Who answers, shown on the call with the first piece: the assistant's model unless routed to a quick answer. */
+  /** Who answers, shown on the call with the first piece: the assistant's model unless the live answer plays. */
   let model = said.model
-  const say = (piece: string, name: string) => {
-    const text = piece.slice(0, MAX_SPOKEN - spoken)
-    if (!text || stop.signal.aborted) return
+  /** Plays `text`'s audio after what's already playing. */
+  const play = (text: string, audio: Promise<Speech>) => {
     const first = spoken === 0
     spoken += text.length
-    const voice = () =>
-      synthesize(ctx, userId, text, turn.voice ?? voiceFor(name))
-    // The first piece is waited on in silence, so it gets a second try and skips file storage.
-    const audio = first ? hedged(voice, SPEECH_AGAIN_MS) : voice()
     audio.catch(() => undefined)
     speaking = speaking.then(async () => {
       const spokenAudio = await audio
@@ -628,6 +665,15 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
       })
     })
   }
+  const say = (piece: string, name: string) => {
+    const text = piece.slice(0, MAX_SPOKEN - spoken)
+    if (!text || stop.signal.aborted) return
+    const voice = () =>
+      synthesize(ctx, userId, text, turn.voice ?? voiceFor(name))
+    // The first piece is waited on in silence, so it gets a second try.
+    play(text, spoken === 0 ? hedged(voice, SPEECH_AGAIN_MS) : voice())
+  }
+  let buffer = ''
   const speakText: OnText = (delta, who) => {
     textMs ??= Date.now() - turn.startedAt
     buffer += delta
@@ -635,41 +681,35 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
     buffer = ready.rest
     for (const piece of ready.pieces) say(piece, (who.bot ?? who.project).name)
   }
-  const reply = (quick: boolean, signal: AbortSignal, onText: OnText) =>
-    runReply(ctx, {
-      threadId: turn.threadId,
-      promptMessageId: said.promptMessageId,
-      command: said.command,
-      timeZone: turn.timeZone,
-      via: 'voice',
-      cutOff: turn.interrupted,
-      language: turn.language as Language | undefined,
-      quick,
-      // Saved once chosen, so one dropped for the assistant leaves no trace.
-      unsaved: quick,
-      abortSignal: signal,
-      onText,
-    })
-  // The quick answer starts as soon as your words are saved, while Jev
-  // decides whether it will do, and is held back until then.
-  const early =
-    said.command || !said.current
-      ? undefined
-      : startHeld((onText) => {
-          const held = new AbortController()
-          stop.signal.addEventListener('abort', () => held.abort())
-          return {
-            done: reply(true, held.signal, onText),
-            stop: () => held.abort(),
-          }
-        })
+  // The live answer's audio, cut into pieces as it streams so it starts playing early.
+  let pending: Array<Uint8Array> = []
+  let pendingBytes = 0
+  let saidChars = 0
+  const flush = (transcript: string) => {
+    if (!pendingBytes || stop.signal.aborted) return
+    const wav = pcmToWav(concat(pending))
+    pending = []
+    pendingBytes = 0
+    const text = transcript.slice(saidChars)
+    saidChars = transcript.length
+    play(text, Promise.resolve({ uint8Array: wav, mediaType: 'audio/wav' }))
+  }
+  const speakAudio: OnAudio = (pcm, transcript) => {
+    textMs ??= Date.now() - turn.startedAt
+    pending.push(pcm)
+    pendingBytes += pcm.length
+    if (pendingBytes >= (spoken ? PIECE_BYTES : FIRST_PIECE_BYTES)) {
+      flush(transcript)
+    }
+  }
   const quickness = said.command ? null : await deciding
   const quick =
     !said.command &&
+    said.current &&
     quickness !== null &&
     quickness >= JEV_THRESHOLDS.quickReply
-  if (!quick) await early?.drop()
-  if (quick) model = MODELS.quickVoice
+  if (quick) model = MODELS.audioChat
+  else await live.drop()
   // Kept once Jev answers, even too late to use, so the wait can be tuned.
   const routed = said.command
     ? Promise.resolve(null)
@@ -685,7 +725,7 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
       )
   // A newer turn may have started while the reply was being routed.
   if (!said.current || !(await current())) {
-    await early?.drop()
+    await live.drop()
     await routed
     return null
   }
@@ -711,30 +751,56 @@ const replyTo = async (ctx: ActionCtx, turn: TurnArgs) => {
         if (spoken === 0 && !stop.signal.aborted) holdOn(said.speaker)
       }, FILLER_AFTER_MS)
   try {
-    const answered = await (quick && early
-      ? early.release(speakText)
-      : reply(false, stop.signal, speakText))
-    if (quick) {
+    let name: string
+    // A live answer that fails before a word plays goes to the assistant, which also reads out a budget refusal.
+    const aloud = quick
+      ? await live.release(speakAudio).catch((error: unknown) => {
+          if (spoken || stop.signal.aborted) throw error
+          console.error('live answer failed', error)
+          model = said.model
+          return null
+        })
+      : null
+    if (aloud) {
+      const answered = aloud
+      flush(answered.transcript)
+      text = answered.transcript
+      name = (answered.bot ?? answered.project).name
       await saveReply(ctx, {
         threadId: turn.threadId,
         promptMessageId: said.promptMessageId,
-        ...answered,
+        text,
+        project: answered.project,
+        bot: answered.bot,
       })
-    }
-    text = answered.text
-    const name = (answered.bot ?? answered.project).name
-    for (const piece of takePieces(buffer, {
-      first: spoken === 0,
-      final: true,
-    }).pieces) {
-      say(piece, name)
+    } else {
+      const answered = await runReply(ctx, {
+        threadId: turn.threadId,
+        promptMessageId: said.promptMessageId,
+        command: said.command,
+        timeZone: turn.timeZone,
+        via: 'voice',
+        cutOff: turn.interrupted,
+        language: turn.language as Language | undefined,
+        abortSignal: stop.signal,
+        onText: speakText,
+      })
+      text = answered.text
+      name = (answered.bot ?? answered.project).name
+      for (const piece of takePieces(buffer, {
+        first: spoken === 0,
+        final: true,
+      }).pieces) {
+        say(piece, name)
+      }
     }
     const goodbye = saidGoodbye(text.trim())
     const over = (await judging) >= JEV_THRESHOLDS.hangUp
     if (text.trim() && !stop.signal.aborted) {
       hangUp = goodbye || over
+      // The live answer's voice isn't the speech model's, so it hangs up without a goodbye in another voice.
       const english = (turn.language ?? 'en') === 'en'
-      if (over && !goodbye && english) {
+      if (over && !goodbye && english && !quick) {
         say(GOODBYE, name)
         text = `${text.trim()} ${GOODBYE}`
       }
@@ -817,128 +883,6 @@ const turnFinished = internalMutation({
     return null
   },
 })
-
-/** Seconds of reply audio per piece: a short first one so it starts soon, then longer ones. */
-const FIRST_PIECE_BYTES = PCM_RATE * 2 * 0.6
-const PIECE_BYTES = PCM_RATE * 2 * 2
-
-/**
- * A Fast voice turn: an audio chat model hears the recording and answers in
- * voice, cut into pieces as it streams so it starts playing early. Saved to
- * the chat and the call's transcript like any turn. No tools.
- */
-const fastTurn = async (ctx: ActionCtx, fast: TurnArgs) => {
-  const { userId, callId, liveKey: key } = fast
-  const queueMs = Date.now() - fast.startedAt
-  const live = (update: {
-    heard?: string
-    piece?: { text: string; url: string; storageId: Id<'_storage'> }
-    model?: string
-    done?: boolean
-    hangUp?: boolean
-  }) =>
-    ctx.runMutation(internal.api.calls.updateLive, { key, userId, ...update })
-  let pending: Array<Uint8Array> = []
-  let pendingBytes = 0
-  let saidChars = 0
-  let heardMs: number | undefined
-  let firstMs: number | undefined
-  let speaking = Promise.resolve()
-  const flush = (transcript: string) => {
-    if (!pendingBytes) return
-    const pcm = concat(pending)
-    const text = transcript.slice(saidChars)
-    pending = []
-    pendingBytes = 0
-    saidChars = transcript.length
-    speaking = speaking.then(async () => {
-      const storageId = await ctx.storage.store(
-        new Blob([pcmToWav(pcm)], { type: 'audio/wav' }),
-      )
-      await ctx.scheduler.runAfter(AUDIO_TTL_MS, internal.api.calls.forget, {
-        storageId,
-      })
-      const first = firstMs === undefined
-      if (first) {
-        firstMs = Date.now() - fast.startedAt
-        await ctx.runMutation(internal.api.calls.setTurn, {
-          callId,
-          key,
-          status: 'speaking',
-        })
-      }
-      const url = (await ctx.storage.getUrl(storageId)) ?? ''
-      await live({
-        piece: { text, url, storageId },
-        ...(first ? { model: MODELS.audioChat } : {}),
-      })
-    })
-  }
-  let spoken
-  try {
-    spoken = await speakWith(ctx, {
-      userId,
-      projectId: fast.projectId,
-      botId: fast.botId,
-      storageId: fast.storageId,
-      timeZone: fast.timeZone,
-      voice: fast.audioVoice,
-      language: fast.language as Language | undefined,
-      cutOff: fast.interrupted,
-      onHeard: (text) => {
-        heardMs = Date.now() - fast.startedAt
-        return live({ heard: text })
-      },
-      onAudio: (pcm, transcript) => {
-        pending.push(pcm)
-        pendingBytes += pcm.length
-        if (pendingBytes >= (saidChars ? PIECE_BYTES : FIRST_PIECE_BYTES)) {
-          flush(transcript)
-        }
-      },
-    })
-    // A silent clip's cut-off reply isn't played.
-    if (spoken.heard) flush(spoken.reply)
-    await speaking
-  } finally {
-    await speaking.catch(() => undefined)
-    await live({
-      done: true,
-      ...(spoken?.heard && saidGoodbye(spoken.reply.trim())
-        ? { hangUp: true }
-        : {}),
-    })
-  }
-  if (!spoken.heard) return
-  await ctx.runMutation(internal.api.voice.save, {
-    threadId: spoken.threadId,
-    heard: spoken.heard,
-    reply: spoken.reply,
-    agentName: (spoken.bot ?? spoken.project).name,
-  })
-  await ctx.runMutation(internal.api.calls.addLine, {
-    callId,
-    projectId: fast.projectId,
-    botId: fast.botId,
-    threadId: spoken.threadId,
-    who: 'you',
-    text: spoken.heard,
-    afterCutOff: fast.interrupted,
-  })
-  if (spoken.reply) {
-    await ctx.runMutation(internal.api.calls.addLine, {
-      callId,
-      projectId: fast.projectId,
-      threadId: spoken.threadId,
-      who: 'them',
-      text: spoken.reply,
-      ms: Date.now() - fast.startedAt,
-      queueMs,
-      heardMs,
-      firstMs,
-    })
-  }
-}
 
 type Answered = {
   projectId: Id<'projects'>

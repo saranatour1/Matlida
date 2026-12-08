@@ -282,8 +282,6 @@ export const runReply = async (
     via,
     cutOff,
     language,
-    quick,
-    unsaved,
     onText,
     abortSignal,
   }: {
@@ -297,10 +295,6 @@ export const runReply = async (
     cutOff?: boolean
     /** On a call: the language to speak. */
     language?: Language
-    /** On a call: a turn that needs no tools, answered by the quick model. */
-    quick?: boolean
-    /** Leaves the reply out of the chat, for the caller to save with `saveReply` if it keeps it. */
-    unsaved?: boolean
     /** Each piece of the reply's text as it streams, with who is replying. */
     onText?: (
       delta: string,
@@ -340,9 +334,6 @@ export const runReply = async (
     cutOff,
     language,
     command: command && markdown ? { name: command.name, markdown } : undefined,
-    ...(quick
-      ? { model: MODELS.quickVoice, effort: 'low' as const, tools: false }
-      : {}),
   })
   const started = Date.now()
   let text: string
@@ -351,9 +342,7 @@ export const runReply = async (
       ctx,
       { threadId, userId: project.ownerId },
       { promptMessageId, abortSignal },
-      unsaved
-        ? { storageOptions: { saveMessages: 'none' } }
-        : { saveStreamDeltas: true },
+      { saveStreamDeltas: true },
     )
     if (onText) {
       for await (const delta of result.textStream) {
@@ -366,12 +355,10 @@ export const runReply = async (
     // Over the month's budget: the chat says so, and a call reads it out.
     const refused = budgetMessage(error)
     if (!refused) throw error
-    if (!unsaved) {
-      await saveMessage(ctx, components.agent, {
-        threadId,
-        message: { role: 'assistant', content: refused },
-      })
-    }
+    await saveMessage(ctx, components.agent, {
+      threadId,
+      message: { role: 'assistant', content: refused },
+    })
     onText?.(refused, { project, bot })
     text = refused
   }
@@ -388,7 +375,7 @@ export const runReply = async (
   return { text, project, bot }
 }
 
-/** Saves a reply made with `unsaved` to the chat, after the message it answers. */
+/** Saves a reply made outside the agent, like a call's live answer, to the chat after the message it answers. */
 export const saveReply = async (
   ctx: ActionCtx,
   {
@@ -591,6 +578,14 @@ const voiceUploadUrl = authedMutation({
   handler: async (ctx) => await ctx.storage.generateUploadUrl(),
 })
 
+/** An uploaded recording's bytes, deleted from storage once read. */
+export const takeClip = async (ctx: ActionCtx, storageId: Id<'_storage'>) => {
+  const audio = await ctx.storage.get(storageId)
+  await ctx.storage.delete(storageId)
+  if (!audio) throw new ConvexError('The recording was lost. Try again.')
+  return new Uint8Array(await audio.arrayBuffer())
+}
+
 /** Transcribes an uploaded recording, then deletes it. Returns the text and the gateway's metadata. */
 export const transcribeClip = async (
   ctx: ActionCtx,
@@ -601,10 +596,7 @@ export const transcribeClip = async (
   /** Sends the clip again if the first try hasn't answered in this many ms, and takes the first answer. */
   againAfterMs?: number,
 ) => {
-  const audio = await ctx.storage.get(storageId)
-  await ctx.storage.delete(storageId)
-  if (!audio) throw new ConvexError('The recording was lost. Try again.')
-  const bytes = new Uint8Array(await audio.arrayBuffer())
+  const bytes = await takeClip(ctx, storageId)
   const hear = () => transcribeBytes(ctx, userId, bytes, language)
   return await (againAfterMs ? hedged(hear, againAfterMs) : hear())
 }
