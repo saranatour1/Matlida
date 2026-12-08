@@ -14,7 +14,10 @@ type Segment = { ms: number; level: number }
  * and returns each non-"none" event with the time it fired. `replying` flips
  * to false on "pause", true on "resume", like the audio does.
  */
-const run = (segments: Array<Segment>, { replying = false, echo = 0 } = {}) => {
+const run = (
+  segments: Array<Segment>,
+  { replying = false, echo = 0, thinking = false } = {},
+) => {
   let state = startListening(0)
   let playing = replying
   let paused = false
@@ -33,6 +36,8 @@ const run = (segments: Array<Segment>, { replying = false, echo = 0 } = {}) => {
       if (event === 'none') continue
       events.push([event, now])
       if (event === 'pause') [playing, paused] = [false, true]
+      // While it's thinking, talking holds the reply until you're done.
+      if (event === 'hearing' && thinking) paused = true
       if (event === 'resume' || event === 'send' || event === 'restart') {
         return events
       }
@@ -46,13 +51,14 @@ describe('your turn', () => {
     const events = run([
       { ms: 500, level: QUIET },
       { ms: 1000, level: LOUD },
-      { ms: 900, level: QUIET },
+      { ms: 600, level: QUIET },
       { ms: 800, level: LOUD },
       { ms: 2000, level: QUIET },
     ])
     expect(events.map(([e]) => e)).toEqual(['hearing', 'send'])
     const [, sentAt] = events[1] ?? []
-    expect(sentAt).toBeGreaterThan(3200 + 1200 - 100)
+    expect(sentAt).toBeGreaterThan(2900 + 800 - 100)
+    expect(sentAt).toBeLessThan(2900 + 800 + 150)
   })
 
   test('is cut at the 30 s limit if you never stop', () => {
@@ -64,6 +70,36 @@ describe('your turn', () => {
 
   test('restarts the recording after 15 s of nothing', () => {
     expect(run([{ ms: 16_000, level: QUIET }])).toEqual([['restart', 15_050]])
+  })
+})
+
+describe('talking while it thinks', () => {
+  test('is heard at the usual bar, at once', () => {
+    expect(
+      run([{ ms: 1000, level: ECHO }], { thinking: true }).map(([e]) => e),
+    ).toEqual(['hearing'])
+  })
+
+  test('an "mm-hm" lets the reply come', () => {
+    const events = run(
+      [
+        { ms: 400, level: LOUD },
+        { ms: 2000, level: QUIET },
+      ],
+      { thinking: true },
+    )
+    expect(events.map(([e]) => e)).toEqual(['hearing', 'resume'])
+  })
+
+  test('saying more makes it your turn', () => {
+    const events = run(
+      [
+        { ms: 1500, level: LOUD },
+        { ms: 2000, level: QUIET },
+      ],
+      { thinking: true },
+    )
+    expect(events.map(([e]) => e)).toEqual(['hearing', 'send'])
   })
 })
 

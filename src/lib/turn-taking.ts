@@ -19,8 +19,12 @@ export const PAUSE_AFTER_MS = 250
 export const BACKCHANNEL_MS = 700
 /** Quiet this long after an "mm-hm" resumes the assistant. */
 export const RESUME_AFTER_MS = 600
-/** Quiet this long after talking ends your turn. People pause mid-sentence for less. */
-export const END_SILENCE_MS = 1200
+/**
+ * Quiet this long after talking ends your turn. Most mid-sentence pauses are
+ * shorter. A longer one sends what you'd said, and going on talking while
+ * it's thinking simply makes a new turn.
+ */
+export const END_SILENCE_MS = 800
 export const MAX_TURN_MS = 30_000
 /** A recording with no talking restarts after this, so clips stay small. */
 export const IDLE_RESTART_MS = 15_000
@@ -54,8 +58,9 @@ export const startListening = (now: number): Listening => {
 }
 
 /**
- * One microphone sample. `replying` is the assistant audibly talking, and
- * `echo` how loud it's playing right now; `paused` is its reply on hold for you.
+ * One microphone sample. `replying` is the assistant audibly talking, not
+ * just thinking, and `echo` how loud it's playing right now; `paused` is its
+ * reply on hold for you.
  */
 export const hear = (
   state: Listening,
