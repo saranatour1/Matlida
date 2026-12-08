@@ -5,6 +5,7 @@ import { gatewayCost } from '../usage/functions'
 import { components, internal } from '../../_generated/api'
 import { withoutAttachments } from '../../lib/attachments'
 import { budgetedModel } from '../../lib/budget'
+import { CHANGES_EACH_REPLY, splitInstructions } from '../../lib/cache'
 import { GOODBYE_WORD } from '../../lib/decide'
 import { EFFORTS, LANGUAGES, MODELS } from '../../lib/models'
 import { zoned } from '../../lib/time'
@@ -54,20 +55,28 @@ export type ReplyOptions = {
   language?: Language
 }
 
-/** How to write the reply, whether the user missed the end of the last one, and what language to use. */
-const style = (via: Via, cutOff?: boolean, language?: Language) => {
-  const base = cutOff
-    ? `${STYLE[via]} The user just talked over your last reply, so they may not have heard the end of it. Answer what they said now, and don't repeat yourself unless they ask.`
-    : STYLE[via]
-  return language ? `${base} Speak ${LANGUAGES[language]}.` : base
+/** How to write the reply, and what language to use. */
+const style = (via: Via, language?: Language) => {
+  return language ? `${STYLE[via]} Speak ${LANGUAGES[language]}.` : STYLE[via]
 }
 
-/** The current time in the user's zone, for reminders and anything date-relative. */
-const now = (timeZone = 'UTC') => {
+/**
+ * What changes from one reply to the next: whether the user talked over the
+ * last one, the time, and a command they ran. It goes last, after
+ * `CHANGES_EACH_REPLY`, so everything before it is cached.
+ */
+const thisReply = ({
+  timeZone = 'UTC',
+  cutOff,
+  command,
+}: Pick<ReplyOptions, 'timeZone' | 'cutOff' | 'command'>) => {
   const local = zoned(Date.now(), timeZone).toFormat(
     "cccc, LLLL d, yyyy 'at' h:mm a",
   )
-  return `\nIt is now ${local} (${timeZone}).`
+  const talkedOver = cutOff
+    ? "The user just talked over your last reply, so they may not have heard the end of it. Answer what they said now, and don't repeat yourself unless they ask.\n"
+    : ''
+  return `${CHANGES_EACH_REPLY}${talkedOver}It is now ${local} (${timeZone}).${ranCommand(command)}`
 }
 
 const leadInstructions = (
@@ -83,9 +92,7 @@ For anything beyond small talk, hand the work to the relevant bots with ask_bot.
     : 'No bots are in this chat, so answer yourself. The user can add bots to it from the chat header.'
   return `You are ${project.name}, who leads this project. The user is your partner.
 ${project.brief ? `About the project: ${project.brief}\n` : ''}${team}
-${style(via, cutOff, language)}${now(timeZone)}${guidelines(project)}${ranCommand(
-    command,
-  )}`
+${style(via, language)}${guidelines(project)}${thisReply({ timeZone, cutOff, command })}`
 }
 
 /** The command the user ran, for the instructions. */
@@ -106,7 +113,7 @@ const botInstructions = (
     : ''
   return `You are ${bot.name}, ${bot.role}, working for ${project.name}.
 ${bot.instructions}${team}
-${style(via, cutOff, language)}${now(timeZone)}${guidelines(project)}${ranCommand(command)}`
+${style(via, language)}${guidelines(project)}${thisReply({ timeZone, cutOff, command })}`
 }
 
 /**
@@ -121,8 +128,11 @@ export const instructionsFor = (
   const base = bot
     ? botInstructions(project, bot, [], options)
     : leadInstructions(project, [], options)
-  return `${base}\n\nYou can't use tools on this answer. If they ask for something that needs one, like a reminder, a search or a list, say you'll do it when they ask in the chat.`
+  return `${base.replace(CHANGES_EACH_REPLY, '\n')}\n\nYou can't use tools on this answer. If they ask for something that needs one, like a reminder, a search or a list, say you'll do it when they ask in the chat.`
 }
+
+/** Messages a call reply reads back, instead of the agent's default 100. */
+const CALL_HISTORY = 20
 
 /** The gateway model `id`, metered against the owner's budget. */
 const modelFor = (
@@ -133,12 +143,15 @@ const modelFor = (
 ) => {
   return wrapLanguageModel({
     model: budgetedModel(ctx, userId, id),
-    // The gateway sends this on as the request's `reasoning_effort`.
-    middleware: defaultSettingsMiddleware({
-      settings: {
-        providerOptions: { convexGateway: { reasoningEffort: effort } },
-      },
-    }),
+    middleware: [
+      // The gateway sends this on as the request's `reasoning_effort`.
+      defaultSettingsMiddleware({
+        settings: {
+          providerOptions: { convexGateway: { reasoningEffort: effort } },
+        },
+      }),
+      splitInstructions(id.startsWith('anthropic/')),
+    ],
   })
 }
 
@@ -288,6 +301,9 @@ export const createAgent = (
         )
       : {},
     stopWhen: tools ? stepCountIs(EFFORTS[effort].steps) : undefined,
+    // A call needs the last few things said, and reading less starts the reply sooner.
+    contextOptions:
+      options.via === 'voice' ? { recentMessages: CALL_HISTORY } : undefined,
     // Only the message being answered sends its attachments; older ones are notes.
     contextHandler: (_ctx, c) => [
       ...[...c.search, ...c.recent, ...c.inputMessages].map(withoutAttachments),
