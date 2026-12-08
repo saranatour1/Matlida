@@ -44,6 +44,7 @@ import type * as lib_attachments from "../lib/attachments.js";
 import type * as lib_audio from "../lib/audio.js";
 import type * as lib_authMethods from "../lib/authMethods.js";
 import type * as lib_budget from "../lib/budget.js";
+import type * as lib_cache from "../lib/cache.js";
 import type * as lib_channels from "../lib/channels.js";
 import type * as lib_commands from "../lib/commands.js";
 import type * as lib_convexDocs from "../lib/convexDocs.js";
@@ -178,6 +179,7 @@ declare const fullApi: ApiFromModules<{
   "lib/audio": typeof lib_audio;
   "lib/authMethods": typeof lib_authMethods;
   "lib/budget": typeof lib_budget;
+  "lib/cache": typeof lib_cache;
   "lib/channels": typeof lib_channels;
   "lib/commands": typeof lib_commands;
   "lib/convexDocs": typeof lib_convexDocs;
