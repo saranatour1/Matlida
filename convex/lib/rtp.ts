@@ -159,6 +159,54 @@ export const listener = (threshold = 500) => {
   }
 }
 
+/** While we talk, their side must beat this, since our own voice can echo back on the line. */
+export const OVER_US = 1000
+/** Talking this many frames in a row (240 ms) cuts in. Shorter is a cough or an "mm-hm". */
+const CUT_IN_FRAMES = 12
+/** Frames kept from before they cut in, so their first words aren't lost. */
+const BEFORE_FRAMES = 13
+/** Enough to hold what they say while the reply winds down (20 s). */
+const MAX_HELD = 1000
+
+/**
+ * Hears the other side cutting in while it isn't their turn: `CUT_IN_FRAMES`
+ * loud frames in a row, over `OVER_US` while we're audibly talking and
+ * `listener`'s bar otherwise. From then on it holds everything they say,
+ * with a moment before, until `take` hands it to the listener.
+ */
+export const interrupter = (threshold = 500) => {
+  let held: Array<Int16Array> = []
+  let loud = 0
+  let cutIn = false
+  const reset = () => {
+    held = []
+    loud = 0
+    cutIn = false
+  }
+  return {
+    /** Returns true on the frame they cut in. `talking` is our voice going out right now. */
+    push: (frame: Int16Array, talking: boolean) => {
+      held.push(frame)
+      if (cutIn) {
+        if (held.length > MAX_HELD) held.shift()
+        return false
+      }
+      if (held.length > BEFORE_FRAMES + CUT_IN_FRAMES) held.shift()
+      loud = rms(frame) > (talking ? OVER_US : threshold) ? loud + 1 : 0
+      cutIn = loud >= CUT_IN_FRAMES
+      return cutIn
+    },
+    /** Whether they cut in since the last `take`. */
+    cutIn: () => cutIn,
+    /** What they've said since just before cutting in, or nothing if they didn't. Starts over. */
+    take: () => {
+      const said = cutIn ? held : []
+      reset()
+      return said
+    },
+  }
+}
+
 /**
  * Both sides of a call mixed into one 8 kHz track, a 20 ms frame at a time:
  * what we sent, plus what they sent meanwhile. Their audio waits at most
