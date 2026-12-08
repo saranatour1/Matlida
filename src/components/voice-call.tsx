@@ -81,6 +81,8 @@ type CallTarget = {
 
 type Session = CallTarget & {
   stream: MediaStream
+  /** The mic in the audio graph, swapped when the mic is picked up again. */
+  mic: MediaStreamAudioSourceNode
   audio: AudioContext
   /** Replies play through this, so the volume bar can turn them up or down. */
   gain: GainNode
@@ -91,6 +93,10 @@ type Session = CallTarget & {
   meter: AudioWorkletNode
   /** Waiting for your turn to end. */
   listening?: boolean
+  /** The reply was playing when the browser stopped the call's audio: it carries on when the audio does. */
+  held?: boolean
+  /** Undoes listeners the call added outside itself. */
+  cleanups: Array<() => void>
   uploadUrl?: Promise<string>
   /** The assistant's reply while it arrives and plays. */
   reply?: Reply
@@ -145,6 +151,8 @@ function useVoiceCall({
   const [status, setStatus] = React.useState<Status>('idle')
   const [error, setError] = React.useState<string>()
   const [muted, setMuted] = React.useState(false)
+  /** The browser stopped the call's audio and wants a tap to start it again. */
+  const [stalled, setStalled] = React.useState(false)
   const [lines, setLines] = React.useState<Array<Line>>([])
   const session = React.useRef<Session | null>(null)
   const convex = useConvex()
@@ -408,9 +416,7 @@ function useVoiceCall({
     // Created in the click, so the browser lets it play audio later.
     const audio = new AudioContext()
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-      })
+      const stream = await navigator.mediaDevices.getUserMedia(MIC)
       const analyser = audio.createAnalyser()
       analyser.fftSize = 1024
       const mic = audio.createMediaStreamSource(stream)
@@ -429,14 +435,18 @@ function useVoiceCall({
       const s: Session = {
         ...target,
         stream,
+        mic,
         audio,
         gain,
         output,
         analyser,
         meter,
         ended: false,
+        cleanups: [],
       }
       session.current = s
+      watchMic(s)
+      watchAudio(s)
       s.uploadUrl = nextUploadUrl()
       // Listen now; the opening line joins whenever it's ready, so a slow
       // one never holds the call on "Connecting…".
@@ -463,6 +473,82 @@ function useVoiceCall({
     }
   }
 
+  /** When the mic goes away (unplugged, or taken by another app), the call picks it up again. */
+  function watchMic(s: Session) {
+    for (const track of s.stream.getAudioTracks()) {
+      track.onended = () => void reconnectMic(s)
+    }
+  }
+
+  /** Swaps in the mic the browser gives now, or waits for one to be plugged in. Muted stays muted. */
+  async function reconnectMic(s: Session) {
+    if (s.ended) return
+    const enabled = s.stream.getAudioTracks().every((track) => track.enabled)
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia(MIC)
+      // Hung up while it asked.
+      if (session.current !== s) return stopTracks(stream)
+      for (const track of stream.getAudioTracks()) track.enabled = enabled
+      s.mic.disconnect()
+      stopTracks(s.stream)
+      s.stream = stream
+      s.mic = s.audio.createMediaStreamSource(stream)
+      s.mic.connect(s.analyser)
+      s.mic.connect(s.meter)
+      watchMic(s)
+      setError(undefined)
+    } catch {
+      setError('Lost your microphone. Plug one in to carry on.')
+      const retry = () => void reconnectMic(s)
+      navigator.mediaDevices.addEventListener('devicechange', retry, {
+        once: true,
+      })
+      s.cleanups.push(() =>
+        navigator.mediaDevices.removeEventListener('devicechange', retry),
+      )
+    }
+  }
+
+  /**
+   * Safari suspends the call's audio for a phone call, Siri or a locked
+   * screen, which stops both the mic and the reply. The reply holds its
+   * place, and the audio starts again on its own when it can, or on a tap.
+   */
+  function watchAudio(s: Session) {
+    const wake = () => {
+      if (s.ended || s.audio.state === 'running') return
+      s.audio.resume().catch(() => undefined)
+      // Some browsers hold the resume until a tap: then ask for one.
+      setTimeout(() => {
+        if (session.current === s) setStalled(s.audio.state !== 'running')
+      }, 500)
+    }
+    s.audio.onstatechange = () => {
+      if (s.ended) return
+      if (s.audio.state !== 'running') {
+        if (s.reply?.playing) {
+          pause(s)
+          s.held = true
+        }
+        return wake()
+      }
+      setStalled(false)
+      if (s.held) {
+        s.held = false
+        resume(s)
+      }
+    }
+    document.addEventListener('visibilitychange', wake)
+    s.cleanups.push(() =>
+      document.removeEventListener('visibilitychange', wake),
+    )
+  }
+
+  /** Starts the call's audio again, from a tap. */
+  function resumeAudio() {
+    void session.current?.audio.resume()
+  }
+
   /** Ends the call, or closes the screen when the call never started. */
   function hangUp() {
     setError(undefined)
@@ -472,11 +558,13 @@ function useVoiceCall({
     if (s.callId) void end({ id: s.callId })
     s.meter.port.onmessage = null
     drop(s)
-    for (const track of s.stream.getTracks()) track.stop()
+    for (const cleanup of s.cleanups) cleanup()
+    stopTracks(s.stream)
     void s.audio.close()
     session.current = null
     setStatus('idle')
     setMuted(false)
+    setStalled(false)
   }
 
   function toggleMute() {
@@ -511,15 +599,23 @@ function useVoiceCall({
     status,
     error,
     muted,
+    stalled,
     lines,
     levels,
     volume,
     start,
     hangUp,
+    resumeAudio,
     toggleMute,
     setVolume,
     setSpeed,
   }
+}
+
+const MIC = { audio: { echoCancellation: true, noiseSuppression: true } }
+
+function stopTracks(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop()
 }
 
 function audioFor(url: string) {
@@ -807,16 +903,18 @@ export function VoiceBar() {
   if (!caller) return null
   const you = call.status === 'hearing'
   const them = call.status === 'speaking'
-  const label = call.muted
-    ? 'Your mic is muted'
-    : {
-        idle: '',
-        starting: 'Connecting…',
-        listening: 'Listening…',
-        hearing: 'You’re talking…',
-        thinking: `${caller.name} is thinking…`,
-        speaking: `${caller.name} is talking…`,
-      }[call.status]
+  const label = call.stalled
+    ? 'Your browser paused the call'
+    : call.muted
+      ? 'Your mic is muted'
+      : {
+          idle: '',
+          starting: 'Connecting…',
+          listening: 'Listening…',
+          hearing: 'You’re talking…',
+          thinking: `${caller.name} is thinking…`,
+          speaking: `${caller.name} is talking…`,
+        }[call.status]
   return (
     <section
       aria-label={`Talking with ${caller.name}`}
@@ -847,6 +945,11 @@ export function VoiceBar() {
         <p role="alert" className="text-center text-sm text-destructive">
           {call.error}
         </p>
+      )}
+      {call.stalled && (
+        <Button className="self-center" onClick={call.resumeAudio}>
+          Tap to resume the call
+        </Button>
       )}
       <VolumeBar volume={call.volume} onChange={call.setVolume} />
       {settingsOpen && (
