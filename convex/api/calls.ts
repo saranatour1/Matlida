@@ -9,12 +9,10 @@ export const {
   recordFiller,
   answer,
   startTurn,
-  runTurn,
-  turnStep,
+  answerTurn,
   heard,
   setTurn,
   isCurrent,
-  fastStep,
   turnFinished,
 } = callsApi
 export const {

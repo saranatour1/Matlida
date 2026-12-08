@@ -33,13 +33,16 @@ export const callsTable = defineTable({
   threadId: v.optional(v.string()),
   endedAt: v.optional(v.number()),
   /**
-   * The in-app call's current turn: its live turn's key, the workflow running
-   * it, and where it is. A new turn cancels this one, so only one ever runs.
+   * The in-app call's current turn: its live turn's key, the scheduled job
+   * answering it, and where it is. A new turn cancels this one, so only one
+   * ever runs.
    */
   turn: v.optional(
     v.object({
       key: v.string(),
-      workflowId: vWorkflowId,
+      job: v.optional(v.id('_scheduled_functions')),
+      /** Turns from before they were scheduled directly ran in a workflow. */
+      workflowId: v.optional(vWorkflowId),
       status: turnStatus,
       note: v.optional(v.string()),
     }),
