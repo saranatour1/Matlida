@@ -1,6 +1,3 @@
-/** Audio chat models take WAV or MP3, and browsers record WebM, so recordings are converted here. */
-const RATE = 16_000
-
 /** Mono samples from -1 to 1 as a 16-bit PCM WAV file. */
 export const encodeWav = (samples: Float32Array, rate: number) => {
   const wav = new Uint8Array(44 + samples.length * 2)
@@ -28,19 +25,4 @@ export const encodeWav = (samples: Float32Array, rate: number) => {
     view.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7fff, true)
   })
   return wav
-}
-
-/** A recording as a 16 kHz mono WAV: decoded and resampled by the browser, channels averaged. */
-export const toWav = async (recording: Blob) => {
-  const decoded = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(
-    await recording.arrayBuffer(),
-  )
-  const mono = new Float32Array(decoded.length)
-  for (let c = 0; c < decoded.numberOfChannels; c++) {
-    const channel = decoded.getChannelData(c)
-    for (let i = 0; i < mono.length; i++) {
-      mono[i] += channel[i] / decoded.numberOfChannels
-    }
-  }
-  return new Blob([encodeWav(mono, decoded.sampleRate)], { type: 'audio/wav' })
 }

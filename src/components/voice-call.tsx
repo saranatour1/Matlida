@@ -43,7 +43,15 @@ import {
 
 import { useUpload } from '~/hooks/use-upload'
 import { askToNotify } from '~/lib/ring-alert'
-import { toWav } from '~/lib/wav'
+import {
+  LEAD_MS,
+  TAIL_MS,
+  WAITING_MS,
+  addChunk,
+  clipWav,
+  dropBefore,
+  startClip,
+} from '~/lib/clip'
 import { hear, startListening } from '~/lib/turn-taking'
 import type { Language } from '@convex/lib/models'
 import type { Portrait } from '@convex/lib/portraits'
@@ -79,9 +87,10 @@ type Session = CallTarget & {
   /** What the assistant is saying right now, for the speaking animation. */
   output: AnalyserNode
   analyser: AnalyserNode
-  /** Posts the mic's loudness from the audio thread (public/loudness-worklet.js). */
+  /** Posts the mic's samples and loudness from the audio thread (public/mic-worklet.js). */
   meter: AudioWorkletNode
-  recorder?: MediaRecorder
+  /** Waiting for your turn to end. */
+  listening?: boolean
   uploadUrl?: Promise<string>
   /** The assistant's reply while it arrives and plays. */
   reply?: Reply
@@ -151,53 +160,55 @@ function useVoiceCall({
   }
 
   /**
-   * Records until your turn is done, deciding from the mic's loudness (see
-   * `hear`). It also runs while a reply arrives and plays, so talking over the
-   * assistant pauses it: an "mm-hm" lets it carry on, more makes it your turn.
+   * Listens until your turn is done, deciding from the mic's loudness (see
+   * `hear`), and sends only what you said, with a moment either side. It
+   * also runs while a reply arrives and plays, so talking over the assistant
+   * pauses it: an "mm-hm" lets it carry on, more makes it your turn.
    */
   function listen(s: Session) {
-    if (s.ended || s.recorder?.state === 'recording') return
-    const recorder = new MediaRecorder(s.stream)
-    const chunks: Array<Blob> = []
-    let state = startListening(performance.now())
-    let outcome: 'send' | 'resume' | 'restart' = 'restart'
-    recorder.ondataavailable = (e) => chunks.push(e.data)
-    recorder.onstop = () => {
-      if (s.ended) return
-      if (outcome === 'send') {
-        const reply = s.reply
-        const cutOff = !!reply && (reply.next > 0 || !!reply.paused?.offset)
-        drop(s)
-        void send(s, new Blob(chunks, { type: recorder.mimeType }), cutOff)
-      } else if (outcome === 'resume') {
-        resume(s)
-        listen(s)
-      } else listen(s)
-    }
-    recorder.start()
-    s.recorder = recorder
+    if (s.ended || s.listening) return
+    s.listening = true
+    const clip = startClip(s.audio.sampleRate)
+    let state = startListening(0)
     if (!s.reply) setStatus('listening')
-    s.meter.port.onmessage = ({ data: level }: MessageEvent<number>) => {
-      if (s.ended || recorder.state !== 'recording') return
+    s.meter.port.onmessage = ({
+      data,
+    }: MessageEvent<{ level: number; samples: Float32Array }>) => {
+      if (s.ended) return
+      // Timed by the audio itself, so a busy or background tab can't skew it.
+      const now = addChunk(clip, data.samples)
       const { next, event } = hear(state, {
-        level,
-        now: performance.now(),
+        level: data.level,
+        now,
         replying: s.reply !== undefined && !s.reply.paused,
         paused: s.reply?.paused !== undefined,
         // How loud the assistant is playing, so its voice through speakers doesn't count as you.
         echo: rmsOf(s.output),
       })
       state = next
+      if (state.heardAt === null) dropBefore(clip, now - WAITING_MS)
       if (event === 'hearing') setStatus('hearing')
       if (event === 'pause') {
         pause(s)
         setStatus('hearing')
       }
-      if (event === 'send' || event === 'resume' || event === 'restart') {
-        outcome = event
-        s.meter.port.onmessage = null
-        recorder.stop()
+      if (event !== 'send' && event !== 'resume' && event !== 'restart') return
+      s.meter.port.onmessage = null
+      s.listening = false
+      if (event === 'send') {
+        const reply = s.reply
+        const cutOff = !!reply && (reply.next > 0 || !!reply.paused?.offset)
+        drop(s)
+        const speech = clipWav(
+          clip,
+          (state.heardAt ?? 0) - LEAD_MS,
+          state.lastVoice + TAIL_MS,
+        )
+        void send(s, speech, cutOff)
+        return
       }
+      if (event === 'resume') resume(s)
+      listen(s)
     }
   }
 
@@ -210,12 +221,10 @@ function useVoiceCall({
       })
     }
     try {
-      // Fast voice's audio model takes WAV, not the browser's WebM.
       const fast = getFastVoice()
-      const audio = fast ? await toWav(clip) : clip
       // A URL fetched ahead can have expired on a long pause: then get a fresh one.
-      const storageId = await upload(audio, s.uploadUrl).catch(() =>
-        upload(audio),
+      const storageId = await upload(clip, s.uploadUrl).catch(() =>
+        upload(clip),
       )
       s.uploadUrl = nextUploadUrl()
       // A turn before the opening line arrived still joins the answered call.
@@ -401,8 +410,8 @@ function useVoiceCall({
       analyser.fftSize = 1024
       const mic = audio.createMediaStreamSource(stream)
       mic.connect(analyser)
-      await audio.audioWorklet.addModule('/loudness-worklet.js')
-      const meter = new AudioWorkletNode(audio, 'loudness', {
+      await audio.audioWorklet.addModule('/mic-worklet.js')
+      const meter = new AudioWorkletNode(audio, 'mic', {
         numberOfOutputs: 0,
       })
       mic.connect(meter)
@@ -457,7 +466,6 @@ function useVoiceCall({
     s.ended = true
     if (s.callId) void end({ id: s.callId })
     s.meter.port.onmessage = null
-    if (s.recorder?.state === 'recording') s.recorder.stop()
     drop(s)
     for (const track of s.stream.getTracks()) track.stop()
     void s.audio.close()
