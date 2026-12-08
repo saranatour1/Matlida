@@ -33,6 +33,7 @@ import {
   MessageScrollerItem,
   MessageScrollerProvider,
   MessageScrollerViewport,
+  useMessageScroller,
 } from '~/components/ui/message-scroller'
 import { errorMessage } from '~/lib/errors'
 import { VoiceBar, useCall } from '~/components/voice-call'
@@ -42,23 +43,30 @@ import type { Attachment } from '~/components/prompt-form'
 import type { ChatUIMessage } from '~/components/chat-message'
 import type { Doc } from '@convex/_generated/dataModel'
 
-/**
- * The one chat with one of the project's assistants: `bot`, or the lead when
- * unset. The first message starts it.
- */
-export function Chat({
-  project,
-  bot,
-  panel,
-  draft,
-}: {
+type ChatProps = {
   project: Doc<'projects'>
   bot?: Doc<'bots'>
   /** Whether the right sidebar is open. It lives in the URL as `?panel=true`. */
   panel?: boolean
   /** A message to start the box with. It lives in the URL as `?draft=`. */
   draft?: string
-}) {
+}
+
+/**
+ * The one chat with one of the project's assistants: `bot`, or the lead when
+ * unset. The first message starts it. It follows the reply down as it
+ * streams, unless you scroll up, and glides to the end when you send.
+ */
+export function Chat(props: ChatProps) {
+  return (
+    <MessageScrollerProvider autoScroll>
+      <ChatView {...props} />
+    </MessageScrollerProvider>
+  )
+}
+
+function ChatView({ project, bot, panel, draft }: ChatProps) {
+  const { scrollToEnd } = useMessageScroller()
   const sendMessage = useMutation(api.chat.sendMessage)
   const redo = useMutation(api.chat.redo)
   const stop = useMutation(api.chat.stop)
@@ -118,6 +126,7 @@ export function Chat({
         | { redo: string; prompt?: string },
     ) => {
       const timeZone = localTimeZone()
+      scrollToEnd({ behavior: 'smooth' })
       try {
         if (!('redo' in input)) {
           await sendMessage({
@@ -234,72 +243,65 @@ export function Chat({
             </Empty>
           </div>
         ) : (
-          <>
-            <MessageScrollerProvider>
-              <MessageScroller className="flex-1">
-                <MessageScrollerViewport>
-                  <MessageScrollerContent className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-6">
-                    {messages.map((message) => {
-                      const email = emails?.find(
-                        (e) => e.chatMessageId === message.id,
-                      )
-                      return (
-                        <MessageScrollerItem
-                          key={message.key}
-                          messageId={message.key}
-                          scrollAnchor={message.role === 'user'}
-                        >
-                          <ChatMessage
-                            message={message}
-                            onSend={
-                              isBusy
-                                ? undefined
-                                : (prompt) =>
-                                    React.startTransition(() =>
-                                      send({ prompt }),
-                                    )
-                            }
-                            onEdit={
-                              isBusy || message.role !== 'user'
-                                ? undefined
-                                : (prompt) =>
-                                    React.startTransition(() =>
-                                      send({ redo: message.id, prompt }),
-                                    )
-                            }
-                            onRetry={
-                              isBusy || message !== last || !lastPrompt
-                                ? undefined
-                                : () =>
-                                    React.startTransition(() =>
-                                      send({ redo: lastPrompt.id }),
-                                    )
-                            }
-                          />
-                          {email && (
-                            <EmailReply
-                              email={email}
-                              className={
-                                message.role === 'user' ? 'justify-end' : ''
-                              }
-                            />
-                          )}
-                        </MessageScrollerItem>
-                      )
-                    })}
-                    {isWaiting && (
-                      <MessageScrollerItem messageId="thinking">
-                        <div className="flex shimmer items-center gap-2 px-3 text-sm text-muted-foreground">
-                          {lead} is thinking…
-                        </div>
-                      </MessageScrollerItem>
-                    )}
-                  </MessageScrollerContent>
-                </MessageScrollerViewport>
-                <MessageScrollerButton />
-              </MessageScroller>
-            </MessageScrollerProvider>
-          </>
+          <MessageScroller className="flex-1">
+            <MessageScrollerViewport>
+              <MessageScrollerContent className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-6 py-6">
+                {messages.map((message) => {
+                  const email = emails?.find(
+                    (e) => e.chatMessageId === message.id,
+                  )
+                  return (
+                    <MessageScrollerItem
+                      key={message.key}
+                      messageId={message.key}
+                    >
+                      <ChatMessage
+                        message={message}
+                        onSend={
+                          isBusy
+                            ? undefined
+                            : (prompt) =>
+                                React.startTransition(() => send({ prompt }))
+                        }
+                        onEdit={
+                          isBusy || message.role !== 'user'
+                            ? undefined
+                            : (prompt) =>
+                                React.startTransition(() =>
+                                  send({ redo: message.id, prompt }),
+                                )
+                        }
+                        onRetry={
+                          isBusy || message !== last || !lastPrompt
+                            ? undefined
+                            : () =>
+                                React.startTransition(() =>
+                                  send({ redo: lastPrompt.id }),
+                                )
+                        }
+                      />
+                      {email && (
+                        <EmailReply
+                          email={email}
+                          className={
+                            message.role === 'user' ? 'justify-end' : ''
+                          }
+                        />
+                      )}
+                    </MessageScrollerItem>
+                  )
+                })}
+                {isWaiting && (
+                  <MessageScrollerItem messageId="thinking">
+                    <div className="flex shimmer items-center gap-2 px-3 text-sm text-muted-foreground">
+                      {lead} is thinking…
+                    </div>
+                  </MessageScrollerItem>
+                )}
+              </MessageScrollerContent>
+            </MessageScrollerViewport>
+            <MessageScrollerButton />
+          </MessageScroller>
         )}
 
         <div className="mx-auto flex w-full max-w-2xl flex-col gap-2 px-6 pb-6">
