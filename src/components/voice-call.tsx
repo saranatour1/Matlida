@@ -95,6 +95,8 @@ type Session = CallTarget & {
   listening?: boolean
   /** The reply was playing when the browser stopped the call's audio: it carries on when the audio does. */
   held?: boolean
+  /** You muted your mic. Kept here so a mic picked up again stays muted. */
+  muted?: boolean
   /** Undoes listeners the call added outside itself. */
   cleanups: Array<() => void>
   uploadUrl?: Promise<string>
@@ -483,12 +485,11 @@ function useVoiceCall({
   /** Swaps in the mic the browser gives now, or waits for one to be plugged in. Muted stays muted. */
   async function reconnectMic(s: Session) {
     if (s.ended) return
-    const enabled = s.stream.getAudioTracks().every((track) => track.enabled)
     try {
       const stream = await navigator.mediaDevices.getUserMedia(MIC)
       // Hung up while it asked.
       if (session.current !== s) return stopTracks(stream)
-      for (const track of stream.getAudioTracks()) track.enabled = enabled
+      for (const track of stream.getAudioTracks()) track.enabled = !s.muted
       s.mic.disconnect()
       stopTracks(s.stream)
       s.stream = stream
@@ -498,6 +499,7 @@ function useVoiceCall({
       watchMic(s)
       setError(undefined)
     } catch {
+      if (session.current !== s) return
       setError('Lost your microphone. Plug one in to carry on.')
       const retry = () => void reconnectMic(s)
       navigator.mediaDevices.addEventListener('devicechange', retry, {
@@ -570,8 +572,9 @@ function useVoiceCall({
   function toggleMute() {
     const s = session.current
     if (!s) return
-    for (const track of s.stream.getAudioTracks()) track.enabled = muted
-    setMuted(!muted)
+    s.muted = !s.muted
+    for (const track of s.stream.getAudioTracks()) track.enabled = !s.muted
+    setMuted(s.muted)
   }
 
   const volume = useCallVolume()
