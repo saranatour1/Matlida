@@ -1,7 +1,7 @@
 import agentTest from '@convex-dev/agent/test'
 import workflowTest from '@convex-dev/workflow/test'
 import { convexTest } from 'convex-test'
-import { expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { generateSpeech, transcribe } from 'ai'
 import { languageModel } from '../../lib/ai'
 import { VOICES } from '../../lib/models'
@@ -12,6 +12,7 @@ import { needsNoTools } from '../../lib/decide'
 import type { FunctionArgs } from 'convex/server'
 import type * as Ai from 'ai'
 import type * as Decide from '../../lib/decide'
+import type * as Server from 'convex/server'
 import type { Id } from '../../lib/ctx'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
@@ -48,6 +49,45 @@ vi.mock('ai', async (original) => ({
     }),
   ),
 }))
+
+vi.mock('convex/server', async (original) => ({
+  ...(await original<typeof Server>()),
+  getServiceToken: () => Promise.resolve('token'),
+}))
+
+/** The live answer from the gateway: "Paris it is." in two audio chunks. */
+const gateway = () => {
+  const pcm = (n: number) => btoa(String.fromCharCode(...new Array(n).fill(1)))
+  const events = [
+    {
+      choices: [
+        { delta: { audio: { transcript: 'Paris ', data: pcm(40_000) } } },
+      ],
+    },
+    {
+      choices: [
+        { delta: { audio: { transcript: 'it is.', data: pcm(40_000) } } },
+      ],
+    },
+    {
+      choices: [],
+      usage: { prompt_tokens: 70, completion_tokens: 50, cost: 0.0002 },
+    },
+  ]
+  return new Response(
+    `${events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')}data: [DONE]\n\n`,
+  )
+}
+
+beforeEach(() => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve(gateway())),
+  )
+})
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 type TalkArgs = Omit<
   FunctionArgs<typeof api.api.calls.startTurn>,
@@ -286,9 +326,9 @@ test('the call goes on while it isn’t judged done', async () => {
   ).toMatchObject([{ kind: 'hang_up', outcome: 'kept_talking' }])
 })
 
-test('what needs no tools gets a quick answer, and the rest goes to the assistant', async () => {
+test('what needs no tools gets the live answer, and the rest goes to the assistant', async () => {
   const { t, asAda, projectId, clip, talk } = await setup()
-  heard.text = 'How are you?'
+  heard.text = 'What is the capital of France?'
   decisions.quick = 0.95
   const small = await talk(asAda, { projectId, storageId: await clip() })
   heard.text = 'What is on my calendar tomorrow?'
@@ -311,10 +351,35 @@ test('what needs no tools gets a quick answer, and the rest goes to the assistan
     { scores: { quick: 0.95 }, outcome: 'quick' },
     { scores: { quick: 0.3 }, outcome: 'assistant' },
   ])
+  // The live answer plays in pieces: the first after 0.6 seconds of audio, the rest at the end.
+  expect(
+    await asAda.query(api.api.calls.live, { key: small.liveKey }),
+  ).toMatchObject({
+    heard: 'What is the capital of France?',
+    done: true,
+    model: 'openai/gpt-audio-mini',
+    pieces: [
+      { text: 'Paris ', url: expect.stringMatching(/^data:audio\/wav/) },
+      { text: 'it is.', url: expect.any(String) },
+    ],
+  })
+  expect(
+    await asAda.query(api.api.calls.live, { key: big.liveKey }),
+  ).toMatchObject({ model: 'anthropic/claude-sonnet-5' })
   const lines = await asAda.query(api.api.calls.transcript, {
     id: small.callId,
   })
-  expect(lines.map((l) => l.who)).toEqual(['you', 'them', 'you', 'them'])
+  expect(lines.map((l) => [l.who, l.text])).toEqual([
+    ['you', 'What is the capital of France?'],
+    ['them', 'Paris it is.'],
+    ['you', 'What is on my calendar tomorrow?'],
+    ['them', 'Sure, talk soon. Bye for now.'],
+  ])
+  const { page } = await asAda.query(api.api.chat.listMessages, {
+    threadId: small.threadId,
+    paginationOpts: { numItems: 10, cursor: null },
+  })
+  expect(page.map((m) => m.text)).toEqual(lines.map((l) => l.text))
   const usage = await t.run((ctx) =>
     ctx.db
       .query('usage')
@@ -322,18 +387,29 @@ test('what needs no tools gets a quick answer, and the rest goes to the assistan
       .take(50),
   )
   expect(usage.filter((u) => u.kind === 'reply').map((u) => u.model)).toEqual([
-    'anthropic/claude-haiku-5.5',
     'anthropic/claude-sonnet-5',
   ])
-  // The call shows who answered each turn.
-  for (const [turn, model] of [
-    [small, 'anthropic/claude-haiku-5.5'],
-    [big, 'anthropic/claude-sonnet-5'],
-  ] as const) {
-    expect(
-      await asAda.query(api.api.calls.live, { key: turn.liveKey }),
-    ).toMatchObject({ model })
-  }
+  expect(usage).toContainEqual(
+    expect.objectContaining({ kind: 'voice', label: 'Matilda (audio chat)' }),
+  )
+})
+
+test('a live answer that fails before it plays goes to the assistant', async () => {
+  const { asAda, projectId, clip, talk } = await setup()
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(() => Promise.resolve(new Response('down', { status: 502 }))),
+  )
+  decisions.quick = 0.95
+  const turn = await talk(asAda, { projectId, storageId: await clip() })
+  decisions.quick = 0
+
+  expect(
+    await asAda.query(api.api.calls.live, { key: turn.liveKey }),
+  ).toMatchObject({ done: true, model: 'anthropic/claude-sonnet-5' })
+  expect(
+    (await asAda.query(api.api.calls.transcript, { id: turn.callId })).at(-1),
+  ).toMatchObject({ who: 'them', text: 'Sure, talk soon. Bye for now.' })
 })
 
 test('a slow routing answer goes to the assistant, and is kept as too slow', async () => {
@@ -361,9 +437,7 @@ test('a slow routing answer goes to the assistant, and is kept as too slow', asy
       .withIndex('by_thread', (q) => q.eq('threadId', turn.threadId))
       .take(50),
   )
-  // The quick answer started while routing is paid for, but only the assistant's is kept.
   expect(usage.filter((u) => u.kind === 'reply').map((u) => u.model)).toEqual([
-    'anthropic/claude-haiku-5.5',
     'anthropic/claude-sonnet-5',
   ])
   const { page } = await asAda.query(api.api.chat.listMessages, {
