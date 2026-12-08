@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Link, useMatch, useNavigate } from '@tanstack/react-router'
-import { useConvex, useMutation } from 'convex/react'
+import { useMutation } from 'convex/react'
+import { useAuthToken } from '@convex-dev/auth/react'
 import {
   MicIcon,
   MicOffIcon,
@@ -37,8 +38,7 @@ import {
   useCallVoice,
   useCallVolume,
 } from '~/hooks/use-call-settings'
-
-import { useUpload } from '~/hooks/use-upload'
+import { postTurn } from '~/lib/call-turn'
 import { askToNotify } from '~/lib/ring-alert'
 import {
   LEAD_MS,
@@ -96,7 +96,6 @@ type Session = CallTarget & {
   muted?: boolean
   /** Undoes listeners the call added outside itself. */
   cleanups: Array<() => void>
-  uploadUrl?: Promise<string>
   /** The assistant's reply while it arrives and plays. */
   reply?: Reply
   /** The call's record in history, from its first turn or the answered ring. */
@@ -125,7 +124,8 @@ type Reply = {
   captioned?: number
   /** The gateway model answering, once the server says. */
   model?: string
-  stopWatching: () => void
+  /** Stops reading the reply as it streams in. */
+  stop: () => void
 }
 
 type Line = {
@@ -162,17 +162,10 @@ function useVoiceCall({
   const [stalled, setStalled] = React.useState(false)
   const [lines, setLines] = React.useState<Array<Line>>([])
   const session = React.useRef<Session | null>(null)
-  const convex = useConvex()
-  const upload = useUpload()
-  const uploadUrl = useMutation(api.chat.voiceUploadUrl)
-  const startTurn = useMutation(api.calls.startTurn)
   const end = useMutation(api.calls.end)
-
-  function nextUploadUrl() {
-    const url = uploadUrl()
-    url.catch(() => undefined)
-    return url
-  }
+  // Read when a turn is sent, which can be long after this render.
+  const token = React.useRef<string | null>(null)
+  token.current = useAuthToken()
 
   /**
    * Listens until your turn is done, deciding from the mic's loudness (see
@@ -240,95 +233,81 @@ function useVoiceCall({
         return l.map((line, i) => (i === last ? { ...line, cutOff } : line))
       })
     }
+    // A turn before the opening line arrived still joins the answered call.
+    s.callId ??= (await s.opening)?.callId
+    const reply = follow(s)
+    listen(s)
     try {
-      // A URL fetched ahead can have expired on a long pause: then get a fresh one.
-      const storageId = await upload(clip, s.uploadUrl).catch(() =>
-        upload(clip),
-      )
-      s.uploadUrl = nextUploadUrl()
-      // A turn before the opening line arrived still joins the answered call.
-      s.callId ??= (await s.opening)?.callId
-      const liveKey = crypto.randomUUID()
-      follow(s, liveKey)
-      listen(s)
-      // Starts the turn's workflow; the reply arrives through the live turn.
-      const result = await startTurn({
-        projectId: s.projectId,
-        botId: s.botId,
-        storageId,
-        timeZone: localTimeZone(),
-        callId: s.callId,
-        interrupted: cutOff || undefined,
-        liveKey,
-        voice: pick<CallVoice>(getCallVoice()),
-        audioVoice: pick<AudioVoice>(getCallAudioVoice()),
-        language: pick<Language>(getCallLanguage()),
-      })
-      // The user may have hung up while we waited.
-      if (session.current !== s) return
-      setError(undefined)
-      s.callId = result.callId
-      if (result.threadId !== s.threadId) {
-        s.threadId = result.threadId
-        onThread?.({
+      for await (const event of postTurn(
+        {
           projectId: s.projectId,
           botId: s.botId,
-          threadId: result.threadId,
-        })
+          timeZone: localTimeZone(),
+          callId: s.callId,
+          interrupted: cutOff || undefined,
+          liveKey: crypto.randomUUID(),
+          voice: pick<CallVoice>(getCallVoice()),
+          audioVoice: pick<AudioVoice>(getCallAudioVoice()),
+          language: pick<Language>(getCallLanguage()),
+        },
+        clip,
+        token.current,
+        reply.signal,
+      )) {
+        // Hung up or talked over: the rest of this reply isn't wanted.
+        if (s.reply !== reply.reply) return
+        if (event.type === 'turn') {
+          setError(undefined)
+          s.callId = event.callId
+          if (event.threadId !== s.threadId) {
+            s.threadId = event.threadId
+            onThread?.({
+              projectId: s.projectId,
+              botId: s.botId,
+              threadId: event.threadId,
+            })
+          }
+        }
+        if (event.type === 'heard' && event.text) {
+          const text = event.text
+          setLines((l) => [...l, { who: 'you', text }])
+        }
+        if (event.type === 'piece') {
+          reply.reply.pieces.push(event.url)
+          reply.reply.said?.push(event.text)
+          reply.reply.preloading?.set(event.url, audioFor(event.url))
+          if (event.model) reply.reply.model = event.model
+        }
+        if (event.type === 'done') {
+          if (event.hangUp) reply.reply.hangUp = true
+          if (event.error) setError(event.error)
+        }
+        playNext(s)
       }
+      if (s.reply !== reply.reply) return
+      reply.reply.done = true
+      playNext(s)
     } catch (e) {
+      if (reply.signal.aborted || session.current !== s) return
       setError(errorMessage(e, "Couldn't reach the assistant. Try again."))
       drop(s)
       listen(s)
     }
   }
 
-  /**
-   * Watches the live turn `key` as the server fills it: shows what you said
-   * and the reply so far, and queues each spoken piece to play in order.
-   */
-  function follow(s: Session, key: string) {
-    const watch = convex.watchQuery(api.calls.live, { key })
+  /** Starts the reply to a turn just sent: its pieces play in order as they stream in. */
+  function follow(s: Session) {
+    const abort = new AbortController()
     const reply: Reply = {
       pieces: [],
       next: 0,
       done: false,
       preloading: new Map(),
       said: [],
-      stopWatching: () => {},
+      stop: () => abort.abort(),
     }
-    let heardShown = false
-    const update = () => {
-      if (s.reply !== reply) return
-      let state
-      try {
-        state = watch.localQueryResult()
-      } catch {
-        return
-      }
-      if (!state) return
-      const heard = state.heard
-      if (heard && !heardShown) {
-        heardShown = true
-        setLines((l) => [...l, { who: 'you', text: heard }])
-      }
-      for (const piece of state.pieces.slice(reply.pieces.length)) {
-        reply.pieces.push(piece.url)
-        reply.said?.push(piece.text)
-        reply.preloading?.set(piece.url, audioFor(piece.url))
-      }
-      if (state.model) reply.model = state.model
-      if (state.hangUp) reply.hangUp = true
-      if (state.error) setError(state.error)
-      if (state.done) {
-        reply.done = true
-        reply.stopWatching()
-      }
-      playNext(s)
-    }
-    reply.stopWatching = watch.onUpdate(update)
     s.reply = reply
-    update()
+    return { reply, signal: abort.signal }
   }
 
   /** Plays the reply's next piece once it's ready, or finishes the reply when every piece has played. */
@@ -409,7 +388,7 @@ function useVoiceCall({
     const reply = s.reply
     if (!reply) return
     s.reply = undefined
-    reply.stopWatching()
+    reply.stop()
     const playing = reply.playing
     reply.playing = undefined
     playing?.el.pause()
@@ -459,7 +438,6 @@ function useVoiceCall({
       session.current = s
       watchMic(s)
       watchAudio(s)
-      s.uploadUrl = nextUploadUrl()
       // Listen now; the opening line joins whenever it's ready, so a slow
       // one never holds the call on "Connecting…".
       s.opening = opening?.catch(() => null)
@@ -474,7 +452,7 @@ function useVoiceCall({
           pieces: [first.audioUrl],
           next: 0,
           done: true,
-          stopWatching: () => {},
+          stop: () => {},
         }
         playNext(s)
       })

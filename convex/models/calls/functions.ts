@@ -12,7 +12,7 @@ import { maskNumber } from '../../lib/phone'
 import { formatTranscript } from '../../lib/transcript'
 import { getOwnedProject } from '../projects/queries'
 import { zoned } from '../../lib/time'
-import { callLinesTable, liveTurnsTable, phoneStatus } from './table'
+import { callLinesTable, phoneStatus } from './table'
 import { getOwnedCall, isFiller, linesOf } from './queries'
 import type { ObjectType } from 'convex/values'
 import type { Turn } from '../../lib/decide'
@@ -220,82 +220,11 @@ const dump = internalQuery({
   },
 })
 
-const liveArgs = {
-  key: v.string(),
-  userId: v.id('users'),
-  heard: v.optional(v.string()),
-  piece: v.optional(liveTurnsTable.validator.fields.pieces.element),
-  model: v.optional(v.string()),
-  done: v.optional(v.boolean()),
-  error: v.optional(v.string()),
-  hangUp: v.optional(v.boolean()),
-}
-
-/** `updateLive`, inside another mutation. */
-export const updateLiveTurn = async (
-  ctx: MutationCtx,
-  {
-    key,
-    userId,
-    heard,
-    piece,
-    model,
-    done,
-    error,
-    hangUp,
-  }: ObjectType<typeof liveArgs>,
-) => {
-  const turn = await ctx.db
-    .query('liveTurns')
-    .withIndex('by_key', (q) => q.eq('key', key))
-    .unique()
-  if (!turn) {
-    await ctx.db.insert('liveTurns', {
-      key,
-      userId,
-      heard,
-      pieces: piece ? [piece] : [],
-      model,
-      done: done ?? false,
-      error,
-      hangUp,
-    })
-    return
-  }
-  if (turn.userId !== userId) throw new ConvexError('Turn not found.')
-  await ctx.db.patch('liveTurns', turn._id, {
-    ...(heard === undefined ? {} : { heard }),
-    ...(piece ? { pieces: [...turn.pieces, piece] } : {}),
-    ...(model === undefined ? {} : { model }),
-    ...(done === undefined ? {} : { done }),
-    ...(error === undefined ? {} : { error }),
-    ...(hangUp === undefined ? {} : { hangUp }),
-  })
-}
-
-/** A live turn by its key: starts it, then adds what was heard, a voiced piece, done, or why it failed. */
-const updateLive = internalMutation({
-  args: liveArgs,
-  returns: v.null(),
-  handler: async (ctx, update) => {
-    await updateLiveTurn(ctx, update)
-    return null
-  },
-})
-
-/** Your turn in progress, by the key your browser made for it. */
-const live = authedQuery({
-  args: { key: v.string() },
-  handler: async (ctx, { key }) => {
-    const turn = await ctx.db
-      .query('liveTurns')
-      .withIndex('by_key', (q) => q.eq('key', key))
-      .unique()
-    return turn?.userId === ctx.userId ? turn : null
-  },
-})
-
-/** Deletes a live turn and its audio once it has had time to play. */
+/**
+ * Deletes a live turn and its audio once it has had time to play. Turns now
+ * stream to the browser, so this only runs the cleanups scheduled before;
+ * it goes with the `liveTurns` table once those have run.
+ */
 const forgetLive = internalMutation({
   args: { key: v.string() },
   returns: v.null(),
@@ -471,7 +400,5 @@ export const callLogApi = {
   transcript,
   conversation,
   dump,
-  updateLive,
-  live,
   forgetLive,
 }
