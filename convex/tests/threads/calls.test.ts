@@ -133,11 +133,19 @@ test('a call turn saves what you said and the reply, and returns it spoken', asy
       heard: 'Hello Matilda',
       done: true,
       pieces: [
-        { text: 'Sure, talk soon.', url: expect.any(String) },
-        { text: 'Bye for now.', url: expect.any(String) },
+        // The first piece's audio is in the live turn itself, the rest in file storage.
+        { text: 'Sure, talk soon.', url: 'data:audio/mpeg;base64,AQID' },
+        {
+          text: 'Bye for now.',
+          url: expect.any(String),
+          storageId: expect.any(String),
+        },
       ],
     },
   )
+  expect(
+    (await asAda.query(api.api.calls.live, { key: liveKey }))?.pieces[0],
+  ).not.toHaveProperty('storageId')
   // The call's first turn also voices its "One moment." ahead, once.
   const spoken = vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)
   expect(spoken.filter((text) => text !== 'One moment.')).toEqual([
@@ -155,6 +163,41 @@ test('a call turn saves what you said and the reply, and returns it spoken', asy
     'Hello Matilda',
     'Sure, talk soon. Bye for now.',
   ])
+})
+
+test('a first piece slow to voice is voiced again, and the first answer plays', async () => {
+  vi.mocked(generateSpeech).mockClear()
+  const speak = vi.mocked(generateSpeech).getMockImplementation()
+  let tries = 0
+  // The first try at the first piece never answers; the second, 1 s later, does.
+  vi.mocked(generateSpeech).mockImplementation((options) =>
+    options.text === 'Sure, talk soon.' && tries++ === 0
+      ? new Promise(() => undefined)
+      : speak!(options),
+  )
+  const { asAda, projectId, clip, talk } = await setup()
+  const result = await talk(asAda, { projectId, storageId: await clip() })
+  const spoken = vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)
+  expect(spoken.filter((text) => text === 'Sure, talk soon.')).toHaveLength(2)
+  expect(
+    await asAda.query(api.api.calls.live, { key: result.liveKey }),
+  ).toMatchObject({ done: true, pieces: [{ text: 'Sure, talk soon.' }, {}] })
+  vi.mocked(generateSpeech).mockImplementation(speak!)
+})
+
+test('a clip slow to transcribe is sent again, and the first answer is used', async () => {
+  heard.text = 'Hello again'
+  vi.mocked(transcribe).mockClear()
+  // The first try never answers; the second, 1.5 s later, does.
+  vi.mocked(transcribe).mockImplementationOnce(
+    () => new Promise(() => undefined),
+  )
+  const { asAda, projectId, clip, talk } = await setup()
+  const result = await talk(asAda, { projectId, storageId: await clip() })
+  expect(vi.mocked(transcribe)).toHaveBeenCalledTimes(2)
+  expect(
+    await asAda.query(api.api.calls.live, { key: result.liveKey }),
+  ).toMatchObject({ heard: 'Hello again', done: true })
 })
 
 test('a turn records how long hearing, the first text and the first words took', async () => {
@@ -309,9 +352,16 @@ test('a slow routing answer goes to the assistant, and is kept as too slow', asy
       .withIndex('by_thread', (q) => q.eq('threadId', turn.threadId))
       .take(50),
   )
+  // The quick answer started while routing is paid for, but only the assistant's is kept.
   expect(usage.filter((u) => u.kind === 'reply').map((u) => u.model)).toEqual([
+    'anthropic/claude-haiku-5.5',
     'anthropic/claude-sonnet-5',
   ])
+  const { page } = await asAda.query(api.api.chat.listMessages, {
+    threadId: turn.threadId,
+    paginationOpts: { numItems: 10, cursor: null },
+  })
+  expect(page.filter((m) => m.role === 'assistant')).toHaveLength(1)
   const lines = await asAda.query(api.api.calls.transcript, {
     id: turn.callId,
   })
@@ -598,6 +648,9 @@ test('talking over a reply marks it cut off in the call history', async () => {
     projectId,
     storageId: await clip(),
   })
+  const asked = (languageModel as unknown as { doStreamCalls: Array<unknown> })
+    .doStreamCalls
+  const before = asked.length
   heard.text = 'Actually, stop'
   await talk(asAda, {
     liveKey: crypto.randomUUID(),
@@ -618,11 +671,12 @@ test('talking over a reply marks it cut off in the call history', async () => {
   expect(await t.query(internal.api.calls.dump, {})).toContain(
     'Sure, talk soon. Bye for now. (you cut in)',
   )
-  const prompts = (
-    languageModel as unknown as { doStreamCalls: Array<unknown> }
-  ).doStreamCalls.map((call) => JSON.stringify(call))
-  expect(prompts.at(-1)).toContain('talked over your last reply')
-  expect(prompts.at(-2)).not.toContain('talked over your last reply')
+  const prompts = asked.map((call) => JSON.stringify(call))
+  // The second turn's quick answer and the assistant's both hear it; the first's didn't.
+  for (const prompt of prompts.slice(before)) {
+    expect(prompt).toContain('talked over your last reply')
+  }
+  expect(prompts.at(before - 1)).not.toContain('talked over your last reply')
 })
 
 test('the call settings reach the models: the voice spoken in, and the language heard', async () => {

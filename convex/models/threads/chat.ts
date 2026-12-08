@@ -15,6 +15,7 @@ import { components, internal } from '../../_generated/api'
 import { internalAction, internalQuery } from '../../_generated/server'
 import { transcriptionModel } from '../../lib/ai'
 import { budgetMessage, metered } from '../../lib/budget'
+import { hedged } from '../../lib/hedged'
 import {
   authedAction,
   authedMutation,
@@ -282,6 +283,7 @@ export const runReply = async (
     cutOff,
     language,
     quick,
+    unsaved,
     onText,
     abortSignal,
   }: {
@@ -297,6 +299,8 @@ export const runReply = async (
     language?: Language
     /** On a call: a turn that needs no tools, answered by the quick model. */
     quick?: boolean
+    /** Leaves the reply out of the chat, for the caller to save with `saveReply` if it keeps it. */
+    unsaved?: boolean
     /** Each piece of the reply's text as it streams, with who is replying. */
     onText?: (
       delta: string,
@@ -347,7 +351,9 @@ export const runReply = async (
       ctx,
       { threadId, userId: project.ownerId },
       { promptMessageId, abortSignal },
-      { saveStreamDeltas: true },
+      unsaved
+        ? { storageOptions: { saveMessages: 'none' } }
+        : { saveStreamDeltas: true },
     )
     if (onText) {
       for await (const delta of result.textStream) {
@@ -360,10 +366,12 @@ export const runReply = async (
     // Over the month's budget: the chat says so, and a call reads it out.
     const refused = budgetMessage(error)
     if (!refused) throw error
-    await saveMessage(ctx, components.agent, {
-      threadId,
-      message: { role: 'assistant', content: refused },
-    })
+    if (!unsaved) {
+      await saveMessage(ctx, components.agent, {
+        threadId,
+        message: { role: 'assistant', content: refused },
+      })
+    }
     onText?.(refused, { project, bot })
     text = refused
   }
@@ -378,6 +386,33 @@ export const runReply = async (
     computeMs: Date.now() - started,
   })
   return { text, project, bot }
+}
+
+/** Saves a reply made with `unsaved` to the chat, after the message it answers. */
+export const saveReply = async (
+  ctx: ActionCtx,
+  {
+    threadId,
+    promptMessageId,
+    text,
+    project,
+    bot,
+  }: {
+    threadId: string
+    promptMessageId: string
+    text: string
+    project: Doc<'projects'>
+    bot: Doc<'bots'> | null
+  },
+) => {
+  if (!text) return
+  await saveMessage(ctx, components.agent, {
+    threadId,
+    userId: project.ownerId,
+    promptMessageId,
+    agentName: bot?.name ?? project.name,
+    message: { role: 'assistant', content: text },
+  })
 }
 
 /** Streams the reply from the thread's assistant into the thread. */
@@ -563,16 +598,15 @@ export const transcribeClip = async (
   storageId: Id<'_storage'>,
   /** What's spoken, as an ISO 639-1 code, when the user set it. */
   language?: Language,
+  /** Sends the clip again if the first try hasn't answered in this many ms, and takes the first answer. */
+  againAfterMs?: number,
 ) => {
   const audio = await ctx.storage.get(storageId)
   await ctx.storage.delete(storageId)
   if (!audio) throw new ConvexError('The recording was lost. Try again.')
-  return await transcribeBytes(
-    ctx,
-    userId,
-    new Uint8Array(await audio.arrayBuffer()),
-    language,
-  )
+  const bytes = new Uint8Array(await audio.arrayBuffer())
+  const hear = () => transcribeBytes(ctx, userId, bytes, language)
+  return await (againAfterMs ? hedged(hear, againAfterMs) : hear())
 }
 
 /** What's said in `audio`, charged to `userId`. */

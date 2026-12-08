@@ -301,10 +301,10 @@ const forgetLive = internalMutation({
       .withIndex('by_key', (q) => q.eq('key', key))
       .unique()
     if (!turn) return null
-    for (const piece of turn.pieces) {
+    for (const { storageId } of turn.pieces) {
       // A kept filler is shared by every call in that voice.
-      if (await isFiller(ctx, piece.storageId)) continue
-      await ctx.storage.delete(piece.storageId)
+      if (!storageId || (await isFiller(ctx, storageId))) continue
+      await ctx.storage.delete(storageId)
     }
     await ctx.db.delete('liveTurns', turn._id)
     return null
