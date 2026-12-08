@@ -1,7 +1,7 @@
 import { GlobeIcon } from 'lucide-react'
 import { DateTime } from 'luxon'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { ToolStatus } from '~/components/tool-part'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type TimesToolPart = Extract<
   ChatUIMessage['parts'][number],

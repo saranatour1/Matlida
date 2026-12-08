@@ -1,6 +1,6 @@
 import { Link, useRouter } from '@tanstack/react-router'
-import type { ErrorComponentProps } from '@tanstack/react-router'
 import { Button } from '~/components/ui/button'
+import type { ErrorComponentProps } from '@tanstack/react-router'
 
 /** What a page shows when it crashes: a way to retry or leave, and the details only in development. */
 export function ErrorScreen({ error, reset }: ErrorComponentProps) {

@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { MarkdownEditor } from '~/components/markdown-editor'
 import { PageMetrics } from '~/components/page-metrics'
@@ -11,6 +10,7 @@ import { Input } from '~/components/ui/input'
 import { Textarea } from '~/components/ui/textarea'
 import { errorMessage } from '~/lib/errors'
 import { attempt } from '~/lib/attempt'
+import type { Doc } from '@convex/_generated/dataModel'
 
 export const Route = createFileRoute('/_app/p/$projectId/pages/$pageId')({
   component: Page,

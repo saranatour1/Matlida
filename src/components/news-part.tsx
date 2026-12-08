@@ -1,10 +1,10 @@
 import * as React from 'react'
 import { NewspaperIcon } from 'lucide-react'
 import { DateTime } from 'luxon'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { NewsSettings } from '~/components/news-settings'
 import { ToolStatus } from '~/components/tool-part'
 import { Button } from '~/components/ui/button'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type NewsToolPart = Extract<
   ChatUIMessage['parts'][number],

@@ -1,12 +1,12 @@
 import * as React from 'react'
 import { useAction } from 'convex/react'
 import { ShoppingBagIcon, StarIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { Button } from '~/components/ui/button'
 import { errorMessage } from '~/lib/errors'
 import { money } from '~/lib/money'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type ProductsToolPart = Extract<
   ChatUIMessage['parts'][number],

@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useCompletePasswordRecovery } from '@convex-dev/auth/methods/email-password/react'
-import type { FormState } from '~/lib/auth'
 import { api } from '~/lib/api'
 import { AuthPage, NoPasswords } from '~/components/auth-page'
 import { FormField } from '~/components/form-field'
@@ -14,6 +13,7 @@ import {
   invalid,
   resetPasswordSchema,
 } from '~/lib/auth'
+import type { FormState } from '~/lib/auth'
 
 /** Where the reset email's link lands. */
 export const Route = createFileRoute('/_auth/reset-password')({

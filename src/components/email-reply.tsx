@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { useAction } from 'convex/react'
 import { ReplyIcon } from 'lucide-react'
-import type { FunctionReturnType } from 'convex/server'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import {
@@ -14,6 +13,7 @@ import {
 } from '~/components/ui/dialog'
 import { Textarea } from '~/components/ui/textarea'
 import { errorMessage } from '~/lib/errors'
+import type { FunctionReturnType } from 'convex/server'
 
 type Email = FunctionReturnType<typeof api.emails.forMessages>[number]
 

@@ -1,13 +1,13 @@
 import { Link, useParams } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { ListChecksIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { Button } from '~/components/ui/button'
 import { attempt } from '~/lib/attempt'
 import { CardSkeleton } from '~/components/card-skeleton'
+import type { Doc } from '@convex/_generated/dataModel'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type ChecklistToolPart = Extract<
   ChatUIMessage['parts'][number],

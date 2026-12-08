@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
-import type { Doc, Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { MarkdownEditor } from '~/components/markdown-editor'
 import { StudyDeck } from '~/components/study-part'
@@ -9,8 +8,10 @@ import { Button } from '~/components/ui/button'
 import { reminderWhen } from '~/lib/reminders'
 import { Input } from '~/components/ui/input'
 import { useProject } from '~/hooks/use-project'
+import { useNowMinute } from '~/hooks/use-now'
 import { errorMessage } from '~/lib/errors'
 import { attempt } from '~/lib/attempt'
+import type { Doc, Id } from '@convex/_generated/dataModel'
 
 export const Route = createFileRoute('/_app/p/$projectId/library')({
   component: Library,
@@ -336,7 +337,8 @@ function Reminders({ projectId }: { projectId: Id<'projects'> }) {
 
 /** Your flash cards and quizzes: open one to study it, delete it, or make a new one. */
 function Study({ projectId }: { projectId: Id<'projects'> }) {
-  const decks = useQuery(api.study.list, { projectId })
+  const now = useNowMinute()
+  const decks = useQuery(api.study.list, { projectId, now })
   const make = useAction(api.study.make)
   const remove = useMutation(api.study.remove)
   const [open, setOpen] = React.useState<string>()

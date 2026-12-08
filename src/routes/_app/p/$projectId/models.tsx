@@ -1,7 +1,7 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { JOBS, MODELS, modelName } from '@convex/lib/models'
-import type { Job } from '@convex/lib/models'
 import { useProject } from '~/hooks/use-project'
+import type { Job } from '@convex/lib/models'
 
 export const Route = createFileRoute('/_app/p/$projectId/models')({
   component: Models,

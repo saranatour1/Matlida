@@ -1,6 +1,5 @@
 import { useMutation, useQuery } from 'convex/react'
 import { UserPlusIcon } from 'lucide-react'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { BotAvatar, portraitOf } from '~/components/bot-avatar'
 import { Button } from '~/components/ui/button'
@@ -13,6 +12,7 @@ import {
   DropdownMenuTrigger,
 } from '~/components/ui/dropdown-menu'
 import { attempt } from '~/lib/attempt'
+import type { Doc } from '@convex/_generated/dataModel'
 
 /** Who the chat's assistant can hand work to, for the chat's header. None until you add them. */
 export function ThreadMembers({

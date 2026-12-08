@@ -1,6 +1,5 @@
 import * as React from 'react'
 import { useAction } from 'convex/react'
-import type { Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import {
@@ -14,6 +13,7 @@ import {
 import { Input } from '~/components/ui/input'
 import { Textarea } from '~/components/ui/textarea'
 import { errorMessage } from '~/lib/errors'
+import type { Id } from '@convex/_generated/dataModel'
 
 type Draft = { name: string; description: string; markdown: string }
 

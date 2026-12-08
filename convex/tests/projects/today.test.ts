@@ -111,7 +111,9 @@ test("today has what's due in a day, what waits for you, and lists with things l
     })
   })
 
-  expect(await t.query(internal.api.projects.today, { projectId })).toEqual({
+  expect(
+    await t.query(internal.api.projects.today, { projectId, now: NOW }),
+  ).toEqual({
     reminders: [
       {
         message: 'Stand-up',

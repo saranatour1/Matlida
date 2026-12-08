@@ -2,11 +2,11 @@ import * as React from 'react'
 import { Link, createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { messagingAppName } from '@convex/lib/channels'
-import type { Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import { useProject } from '~/hooks/use-project'
 import { errorMessage } from '~/lib/errors'
+import type { Id } from '@convex/_generated/dataModel'
 
 export const Route = createFileRoute('/_app/p/$projectId/messaging')({
   component: Messaging,

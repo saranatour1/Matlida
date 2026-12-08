@@ -20,9 +20,6 @@ import {
   ScaleIcon,
   TextQuoteIcon,
 } from 'lucide-react'
-import type { Id } from '@convex/_generated/dataModel'
-import type { Editor } from '@tiptap/core'
-import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import {
@@ -35,6 +32,9 @@ import { Textarea } from '~/components/ui/textarea'
 import { errorMessage } from '~/lib/errors'
 import { RULES } from '~/lib/rules'
 import { attempt } from '~/lib/attempt'
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model'
+import type { Editor } from '@tiptap/core'
+import type { Id } from '@convex/_generated/dataModel'
 
 /** Where the notes on an editor's text live. */
 type CommentTarget = {

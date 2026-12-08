@@ -1,6 +1,6 @@
 import { CalendarClockIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { ToolStatus } from '~/components/tool-part'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type TimelineToolPart = Extract<
   ChatUIMessage['parts'][number],

@@ -3,7 +3,6 @@ import { Link, createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { PlusIcon } from 'lucide-react'
 import { z } from 'zod'
-import type { Doc, Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import {
   PortraitPicker,
@@ -23,6 +22,7 @@ import { useProject } from '~/hooks/use-project'
 import { BOT_TEMPLATES } from '~/lib/bot-templates'
 import { errorMessage } from '~/lib/errors'
 import { attempt } from '~/lib/attempt'
+import type { Doc, Id } from '@convex/_generated/dataModel'
 
 export const Route = createFileRoute('/_app/p/$projectId/bots')({
   validateSearch: z.object({ edit: z.string().optional() }),

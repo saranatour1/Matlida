@@ -6,7 +6,6 @@ import {
   isListedModel,
   modelName,
 } from '@convex/lib/models'
-import type { Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import {
   DropdownMenu,
@@ -20,6 +19,7 @@ import {
 import { InputGroupButton } from '~/components/ui/input-group'
 import { attempt } from '~/lib/attempt'
 import { trackEvent } from '~/lib/analytics'
+import type { Id } from '@convex/_generated/dataModel'
 
 /**
  * Picks the model the chat's assistant replies with, saved on the assistant

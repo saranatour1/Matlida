@@ -1,12 +1,12 @@
 import { useMutation, useQuery } from 'convex/react'
 import { TrendingDownIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { api } from '~/lib/api'
 import { ToolStatus } from '~/components/tool-part'
 import { Button } from '~/components/ui/button'
 import { money } from '~/lib/money'
 import { attempt } from '~/lib/attempt'
 import { CardGone, CardSkeleton } from '~/components/card-skeleton'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type WatchToolPart = Extract<
   ChatUIMessage['parts'][number],

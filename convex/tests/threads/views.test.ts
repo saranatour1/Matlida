@@ -1,6 +1,8 @@
+import { safeValidateTypes } from '@ai-sdk/provider-utils'
 import { expect, test } from 'vitest'
 import { BUILT_IN_COMMANDS } from '../../lib/commands'
 import { assistantTools } from '../../models/threads/tools'
+import type { FlexibleSchema } from '@ai-sdk/provider-utils'
 import type { Doc, Id } from '../../lib/ctx'
 
 const project = {
@@ -8,6 +10,9 @@ const project = {
   name: 'Matilda',
 } as Doc<'projects'>
 const tools = assistantTools(project, 'Ivy')
+
+const accepts = async <T>(schema: FlexibleSchema<T>, value: unknown) =>
+  (await safeValidateTypes({ value, schema })).success
 
 const chart = {
   title: 'Signups',
@@ -20,21 +25,15 @@ const chart = {
 }
 
 test('a chart needs one value per series, and a pie has one series', async () => {
-  const schema = tools.show_chart.inputSchema as {
-    safeParseAsync: (v: unknown) => Promise<{ success: boolean }>
-  }
-  expect((await schema.safeParseAsync(chart)).success).toBe(true)
+  const schema = tools.show_chart.inputSchema
+  expect(await accepts(schema, chart)).toBe(true)
   expect(
-    (
-      await schema.safeParseAsync({
-        ...chart,
-        points: [{ label: 'Mon', values: [3] }],
-      })
-    ).success,
+    await accepts(schema, {
+      ...chart,
+      points: [{ label: 'Mon', values: [3] }],
+    }),
   ).toBe(false)
-  expect((await schema.safeParseAsync({ ...chart, kind: 'pie' })).success).toBe(
-    false,
-  )
+  expect(await accepts(schema, { ...chart, kind: 'pie' })).toBe(false)
 })
 
 test('/chart and /preview are built in, and /posts previews its drafts', () => {
@@ -45,9 +44,7 @@ test('/chart and /preview are built in, and /posts previews its drafts', () => {
 })
 
 test('previews come as sets: several labelled versions, Discord included, at most twelve', async () => {
-  const schema = tools.preview_posts.inputSchema as {
-    safeParseAsync: (v: unknown) => Promise<{ success: boolean }>
-  }
+  const schema = tools.preview_posts.inputSchema
   const posts = ['Punchy', 'Story', 'Question'].flatMap((label) =>
     (['linkedin', 'x', 'discord'] as const).map((platform) => ({
       platform,
@@ -56,8 +53,6 @@ test('previews come as sets: several labelled versions, Discord included, at mos
       ...(platform === 'discord' && { channel: 'announcements' }),
     })),
   )
-  expect((await schema.safeParseAsync({ posts })).success).toBe(true)
-  expect(
-    (await schema.safeParseAsync({ posts: [...posts, ...posts] })).success,
-  ).toBe(false)
+  expect(await accepts(schema, { posts })).toBe(true)
+  expect(await accepts(schema, { posts: [...posts, ...posts] })).toBe(false)
 })

@@ -1,6 +1,6 @@
 import { SparklesIcon, TriangleAlertIcon } from 'lucide-react'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { ToolStatus } from '~/components/tool-part'
+import type { ChatUIMessage } from '~/components/chat-message'
 
 type ProblemCheckToolPart = Extract<
   ChatUIMessage['parts'][number],

@@ -13,3 +13,12 @@ export const useNowSeconds = () => {
     () => 0,
   )
 }
+
+const MINUTE = 60_000
+
+const minute = () => Math.floor(Date.now() / MINUTE) * MINUTE
+
+/** The time rounded down to the minute, in milliseconds, ticking over each minute while mounted. */
+export const useNowMinute = () => {
+  return React.useSyncExternalStore(subscribe, minute, minute)
+}

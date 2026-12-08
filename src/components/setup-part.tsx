@@ -1,15 +1,15 @@
 import * as React from 'react'
 import { useMutation, useQuery } from 'convex/react'
 import { CheckCircle2Icon, CircleIcon } from 'lucide-react'
-import type { ReactNode } from 'react'
-import type { Doc } from '@convex/_generated/dataModel'
-import type { ChatUIMessage } from '~/components/chat-message'
 import { api } from '~/lib/api'
 import { CopyButton } from '~/components/copy-button'
 import { EmailAddress } from '~/components/email-address'
 import { Button } from '~/components/ui/button'
 import { useProject } from '~/hooks/use-project'
 import { attempt } from '~/lib/attempt'
+import type { ChatUIMessage } from '~/components/chat-message'
+import type { Doc } from '@convex/_generated/dataModel'
+import type { ReactNode } from 'react'
 
 type Topic = 'email' | 'telegram' | 'texts' | 'calls' | 'phone'
 

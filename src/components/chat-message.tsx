@@ -3,9 +3,6 @@ import * as React from 'react'
 import ReactMarkdown from 'react-markdown'
 import { redactNumbers } from '@convex/lib/phone'
 import remarkGfm from 'remark-gfm'
-import type { UIMessage } from '@convex-dev/agent/react'
-import type { InferUITools, UIDataTypes } from 'ai'
-import type { assistantTools } from '@convex/models/threads/tools'
 import { BotPart } from '~/components/bot-part'
 import { CartPart } from '~/components/cart-part'
 import { ChecklistPart } from '~/components/checklist-part'
@@ -43,6 +40,9 @@ import {
 } from '~/components/tool-part'
 import { Bubble, BubbleContent } from '~/components/ui/bubble'
 import { Message, MessageContent } from '~/components/ui/message'
+import type { assistantTools } from '@convex/models/threads/tools'
+import type { InferUITools, UIDataTypes } from 'ai'
+import type { UIMessage } from '@convex-dev/agent/react'
 
 // Recharts is big, so it loads with the first chart.
 const ChartPart = React.lazy(() =>

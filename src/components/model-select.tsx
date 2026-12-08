@@ -4,8 +4,8 @@ import {
   MODELS,
   isListedModel,
 } from '@convex/lib/models'
-import type { Effort } from '@convex/lib/models'
 import { Input } from '~/components/ui/input'
+import type { Effort } from '@convex/lib/models'
 
 /**
  * Picks a chat model for a form: one from the list, or any gateway id typed

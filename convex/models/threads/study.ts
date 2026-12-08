@@ -21,6 +21,7 @@ export const studyTools = (project: Doc<'projects'>) => ({
       const due = await ctx.runQuery(components.study.decks.due, {
         userId: project.ownerId,
         limit: 5,
+        now: Date.now(),
       })
       return due.map(({ item, deck }) => ({
         id: item._id,

@@ -8,8 +8,6 @@ import {
   PlusIcon,
   SettingsIcon,
 } from 'lucide-react'
-import type { Doc, Id } from '@convex/_generated/dataModel'
-import type { Portrait } from '@convex/lib/portraits'
 import { api } from '~/lib/api'
 import { BotAvatar, portraitOf } from '~/components/bot-avatar'
 import { CommandMenu } from '~/components/command-menu'
@@ -44,6 +42,8 @@ import {
 import { useProject } from '~/hooks/use-project'
 import { attempt } from '~/lib/attempt'
 import { forgetUser } from '~/lib/analytics'
+import type { Portrait } from '@convex/lib/portraits'
+import type { Doc, Id } from '@convex/_generated/dataModel'
 
 export function AppSidebar() {
   const project = useProject()

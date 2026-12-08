@@ -1,7 +1,6 @@
 import * as React from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation } from 'convex/react'
-import type { Doc } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import {
   PortraitPicker,
@@ -19,6 +18,7 @@ import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
 import { Textarea } from '~/components/ui/textarea'
 import { errorMessage } from '~/lib/errors'
+import type { Doc } from '@convex/_generated/dataModel'
 
 type ProjectValues = Pick<
   Doc<'projects'>,

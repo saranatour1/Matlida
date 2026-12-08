@@ -3,7 +3,6 @@ import { Link, createFileRoute } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
 import { MailIcon, PencilIcon, PhoneIcon, Trash2Icon } from 'lucide-react'
 import { maskNumber } from '@convex/lib/phone'
-import type { Doc, Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import { Input } from '~/components/ui/input'
@@ -11,6 +10,7 @@ import { SidebarTrigger } from '~/components/ui/sidebar'
 import { useProject } from '~/hooks/use-project'
 import { attempt } from '~/lib/attempt'
 import { errorMessage } from '~/lib/errors'
+import type { Doc, Id } from '@convex/_generated/dataModel'
 
 export const Route = createFileRoute('/_app/p/$projectId/contacts')({
   component: Contacts,

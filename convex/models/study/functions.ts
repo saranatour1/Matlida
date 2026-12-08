@@ -128,14 +128,15 @@ const deck = authedQuery({
     await ctx.runQuery(components.study.decks.get, { userId: ctx.userId, id }),
 })
 
-/** A project's decks, with how many items are due. */
+/** A project's decks, with how many items are due at `now`. */
 const list = authedQuery({
-  args: { projectId: v.id('projects') },
-  handler: async (ctx, { projectId }) => {
+  args: { projectId: v.id('projects'), now: v.number() },
+  handler: async (ctx, { projectId, now }) => {
     await getOwnedProject(ctx, ctx.userId, projectId)
     return await ctx.runQuery(components.study.decks.list, {
       userId: ctx.userId,
       projectId,
+      now,
     })
   },
 })

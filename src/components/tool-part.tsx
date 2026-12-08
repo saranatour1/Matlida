@@ -10,15 +10,15 @@ import {
   TelescopeIcon,
 } from 'lucide-react'
 import { maskNumber } from '@convex/lib/phone'
-import type { ComponentType, ReactNode } from 'react'
-import type { ChatUIMessage } from '~/components/chat-message'
-import type { Doc, Id } from '@convex/_generated/dataModel'
 import { api } from '~/lib/api'
 import { Button } from '~/components/ui/button'
 import { reminderWhen } from '~/lib/reminders'
 import { Markdown } from '~/components/chat-message'
 import { Spinner } from '~/components/ui/spinner'
 import { attempt } from '~/lib/attempt'
+import type { Doc, Id } from '@convex/_generated/dataModel'
+import type { ChatUIMessage } from '~/components/chat-message'
+import type { ComponentType, ReactNode } from 'react'
 
 type Part = Extract<
   ChatUIMessage['parts'][number],

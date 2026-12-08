@@ -13,9 +13,6 @@ import {
 import { AUDIO_VOICES, audioVoiceName } from '@convex/lib/audio'
 import { LANGUAGES, VOICES, VOICE_NAMES } from '@convex/lib/models'
 import { localTimeZone } from '@convex/lib/time'
-import type { Id } from '@convex/_generated/dataModel'
-import type { Portrait } from '@convex/lib/portraits'
-import type { Language } from '@convex/lib/models'
 import { api } from '~/lib/api'
 import { BotAvatar } from '~/components/bot-avatar'
 import { Button } from '~/components/ui/button'
@@ -48,6 +45,9 @@ import { useUpload } from '~/hooks/use-upload'
 import { askToNotify } from '~/lib/ring-alert'
 import { toWav } from '~/lib/wav'
 import { hear, startListening } from '~/lib/turn-taking'
+import type { Language } from '@convex/lib/models'
+import type { Portrait } from '@convex/lib/portraits'
+import type { Id } from '@convex/_generated/dataModel'
 
 type CallVoice = (typeof VOICES)[number]
 type AudioVoice = (typeof AUDIO_VOICES)[number]

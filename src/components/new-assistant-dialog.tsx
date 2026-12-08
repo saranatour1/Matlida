@@ -1,8 +1,6 @@
 import * as React from 'react'
 import { useNavigate } from '@tanstack/react-router'
 import { useMutation } from 'convex/react'
-import type { Id } from '@convex/_generated/dataModel'
-import type { BotTemplate } from '~/lib/bot-template'
 import { api } from '~/lib/api'
 import {
   PortraitPicker,
@@ -21,6 +19,8 @@ import {
 } from '~/components/ui/dialog'
 import { Input } from '~/components/ui/input'
 import { errorMessage } from '~/lib/errors'
+import type { BotTemplate } from '~/lib/bot-template'
+import type { Id } from '@convex/_generated/dataModel'
 
 /**
  * Makes an assistant from a look, a name and a role, then opens its chat.

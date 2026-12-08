@@ -6,8 +6,6 @@ import {
 } from '@tanstack/react-router'
 import { Toaster } from 'sonner'
 import { Databuddy } from '@databuddy/sdk/react'
-import type * as React from 'react'
-import type { QueryClient } from '@tanstack/react-query'
 import { NotFoundScreen } from '~/components/error-screen'
 import appCss from '~/styles/app.css?url'
 import {
@@ -16,6 +14,8 @@ import {
   SITE_NAME,
   SITE_URL,
 } from '~/lib/site'
+import type { QueryClient } from '@tanstack/react-query'
+import type * as React from 'react'
 
 const title = SITE_NAME
 const description = SITE_DESCRIPTION
