@@ -46,6 +46,9 @@ const AUDIO_TTL_MS = 10 * 60_000
 const MAX_SPOKEN = 2000
 /** Speech that takes longer than this gives up, so a call never waits on it forever. */
 export const SPEECH_TIMEOUT_MS = 15_000
+/** Said while a reply is on its way, from audio voiced once and kept (`fillers`). */
+const FILLER = 'One moment.'
+const FILLER_AFTER_MS = 1500
 
 /** `postMessage` for a call turn, which runs in an action. */
 const post = internalMutation({
@@ -123,6 +126,75 @@ const speak = async (
   return url
 }
 
+const filler = { voice: literals(...VOICES), text: v.string() }
+const keptFiller = v.object({ storageId: v.id('_storage'), url: v.string() })
+
+/** A kept filler's audio, or null when it hasn't been voiced yet. */
+const fillerFor = internalQuery({
+  args: filler,
+  returns: v.union(keptFiller, v.null()),
+  handler: async (ctx, { voice, text }) => {
+    const kept = await ctx.db
+      .query('fillers')
+      .withIndex('by_voice_and_text', (q) =>
+        q.eq('voice', voice).eq('text', text),
+      )
+      .first()
+    const url = kept && (await ctx.storage.getUrl(kept.storageId))
+    return kept && url ? { storageId: kept.storageId, url } : null
+  },
+})
+
+/** Keeps a newly voiced filler. When two were voiced at once, the first one stays and this one is deleted. */
+const keepFiller = internalMutation({
+  args: { ...filler, storageId: v.id('_storage') },
+  returns: keptFiller,
+  handler: async (ctx, { voice, text, storageId }) => {
+    const kept = await ctx.db
+      .query('fillers')
+      .withIndex('by_voice_and_text', (q) =>
+        q.eq('voice', voice).eq('text', text),
+      )
+      .first()
+    if (kept) await ctx.storage.delete(storageId)
+    else await ctx.db.insert('fillers', { voice, text, storageId })
+    const id = kept?.storageId ?? storageId
+    return { storageId: id, url: (await ctx.storage.getUrl(id)) ?? '' }
+  },
+})
+
+/** "One moment." in `voice`: the kept audio, or voiced now and kept for next time. */
+const fillerAudio = async (
+  ctx: ActionCtx,
+  userId: Id<'users'>,
+  voice: (typeof VOICES)[number],
+) => {
+  const kept = await ctx.runQuery(internal.api.calls.fillerFor, {
+    voice,
+    text: FILLER,
+  })
+  if (kept) return kept
+  const { storageId } = await store(
+    ctx,
+    await synthesize(ctx, userId, FILLER, voice),
+  )
+  return await ctx.runMutation(internal.api.calls.keepFiller, {
+    voice,
+    text: FILLER,
+    storageId,
+  })
+}
+
+/** Voices a call's filler ahead of its first wait. */
+const recordFiller = internalAction({
+  args: { userId: v.id('users'), voice: literals(...VOICES) },
+  returns: v.null(),
+  handler: async (ctx, { userId, voice }) => {
+    await fillerAudio(ctx, userId, voice)
+    return null
+  },
+})
+
 /** A turn's statuses while it runs. A new turn cancels one still in them. */
 const RUNNING = new Set(['hearing', 'thinking', 'speaking'])
 
@@ -186,6 +258,22 @@ const startTurn = zAuthedMutation({
     }
     // The reply goes to the assistant's one thread, whatever the call started on.
     const threadId = await ensureMainThread(ctx, project, bot)
+    // Voice this call's "One moment." before it's needed, if it never was.
+    if (!turn.fast) {
+      const voice = turn.voice ?? voiceFor((bot ?? project).name)
+      const kept = await ctx.db
+        .query('fillers')
+        .withIndex('by_voice_and_text', (q) =>
+          q.eq('voice', voice).eq('text', FILLER),
+        )
+        .first()
+      if (!kept) {
+        await ctx.scheduler.runAfter(0, internal.api.calls.recordFiller, {
+          userId: ctx.userId,
+          voice,
+        })
+      }
+    }
     let callId = given
     if (callId) {
       const call = await getOwnedCall(ctx, ctx.userId, callId)
@@ -364,8 +452,6 @@ const isCurrent = internalQuery({
 })
 
 const GOODBYE = `Talk soon. ${GOODBYE_WORD}.`
-const FILLER = 'One moment.'
-const FILLER_AFTER_MS = 1500
 /** How long a turn waits on whether a quick answer will do. Past it, the assistant answers with its tools. */
 const QUICK_WAIT_MS = 1000
 
@@ -442,24 +528,16 @@ const turnStep = internalAction({
     let textMs: number | undefined
     let firstMs: number | undefined
     let speaking = Promise.resolve()
-    const say = (piece: string, name: string, filler = false) => {
+    const say = (piece: string, name: string) => {
       const text = piece.slice(0, MAX_SPOKEN - spoken)
       if (!text || stop.signal.aborted) return
-      if (!filler) spoken += text.length
+      spoken += text.length
       const audio = synthesize(ctx, userId, text, turn.voice ?? voiceFor(name))
       audio.catch(() => undefined)
       speaking = speaking.then(async () => {
         const spokenAudio = await audio
         if (!(await current())) return
         const ready = await store(ctx, spokenAudio)
-        if (filler) {
-          await ctx.runMutation(internal.api.calls.updateLive, {
-            key,
-            userId,
-            piece: { text, ...ready },
-          })
-          return
-        }
         if (firstMs === undefined) {
           firstMs = Date.now() - turn.startedAt
           await ctx.runMutation(internal.api.calls.setTurn, {
@@ -477,10 +555,24 @@ const turnStep = internalAction({
     }
     let text = ''
     let hangUp = false
+    /** "One moment." while the reply is on its way. Without it, the reply still comes. */
+    const holdOn = (name: string) => {
+      const ready = fillerAudio(ctx, userId, turn.voice ?? voiceFor(name))
+      ready.catch(() => undefined)
+      speaking = speaking.then(async () => {
+        const kept = await ready.catch(() => null)
+        if (!kept || !(await current())) return
+        await ctx.runMutation(internal.api.calls.updateLive, {
+          key,
+          userId,
+          piece: { text: FILLER, ...kept },
+        })
+      })
+    }
     const holding = quick
       ? undefined
       : setTimeout(() => {
-          if (spoken === 0) say(FILLER, said.speaker, true)
+          if (spoken === 0 && !stop.signal.aborted) holdOn(said.speaker)
         }, FILLER_AFTER_MS)
     try {
       const reply = await runReply(ctx, {
@@ -788,6 +880,9 @@ const answer = zAuthedAction({
 export const callsApi = {
   post,
   forget,
+  fillerFor,
+  keepFiller,
+  recordFiller,
   answer,
   startTurn,
   runTurn,

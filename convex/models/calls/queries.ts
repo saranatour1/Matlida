@@ -18,3 +18,10 @@ export const linesOf = (ctx: Db, callId: Id<'calls'>) => {
     .query('callLines')
     .withIndex('by_call', (q) => q.eq('callId', callId))
 }
+
+/** Whether `storageId` is a kept filler, like "One moment.", which nothing may delete. */
+export const isFiller = async (ctx: Db, storageId: Id<'_storage'>) =>
+  (await ctx.db
+    .query('fillers')
+    .withIndex('by_storageId', (q) => q.eq('storageId', storageId))
+    .first()) !== null

@@ -4,6 +4,7 @@ import { convexTest } from 'convex-test'
 import { expect, test, vi } from 'vitest'
 import { generateSpeech, transcribe } from 'ai'
 import { languageModel } from '../../lib/ai'
+import { VOICES } from '../../lib/models'
 import { api, internal } from '../../_generated/api'
 import schema from '../../schema'
 import { modules, signedInAs } from '../../test.setup'
@@ -137,10 +138,13 @@ test('a call turn saves what you said and the reply, and returns it spoken', asy
       ],
     },
   )
-  expect(vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)).toEqual([
+  // The call's first turn also voices its "One moment." ahead, once.
+  const spoken = vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)
+  expect(spoken.filter((text) => text !== 'One moment.')).toEqual([
     'Sure, talk soon.',
     'Bye for now.',
   ])
+  expect(spoken.filter((text) => text === 'One moment.')).toHaveLength(1)
   expect(await asBob.query(api.api.calls.live, { key: liveKey })).toBeNull()
   expect(await t.run((ctx) => ctx.storage.get(storageId))).toBeNull()
   const { page } = await asAda.query(api.api.chat.listMessages, {
@@ -617,4 +621,50 @@ test('the call settings reach the models: the voice spoken in, and the language 
     .doStreamCalls
   expect(JSON.stringify(asked)).toContain('Speak French.')
   expect(await t.run((ctx) => ctx.storage.get(storageId))).toBeNull()
+})
+
+test('"One moment." is voiced once per voice, and no cleanup deletes it', async () => {
+  vi.mocked(generateSpeech).mockClear()
+  const { t } = await setup()
+  const userId = await t.run((ctx) => ctx.db.insert('users', { name: 'Cy' }))
+  const voice = VOICES[0]
+  await t.action(internal.api.calls.recordFiller, { userId, voice })
+  await t.action(internal.api.calls.recordFiller, { userId, voice })
+  expect(vi.mocked(generateSpeech).mock.calls.map(([o]) => o.text)).toEqual([
+    'One moment.',
+  ])
+  const kept = await t.query(internal.api.calls.fillerFor, {
+    voice,
+    text: 'One moment.',
+  })
+  if (!kept) throw new Error('The filler was not kept.')
+  const exists = () =>
+    t.run(async (ctx) => (await ctx.storage.get(kept.storageId)) !== null)
+
+  // Played in a turn, then that turn's audio is forgotten.
+  await t.mutation(internal.api.calls.updateLive, {
+    key: 'filler-turn-1',
+    userId,
+    piece: { text: 'One moment.', ...kept },
+    done: true,
+  })
+  await t.mutation(internal.api.calls.forgetLive, { key: 'filler-turn-1' })
+  expect(await exists()).toBe(true)
+
+  // An hour and a half on, the sweep of audio nothing points to passes it by.
+  // convex-test doesn't record a stored blob's type, so it's set by hand.
+  await t.run((ctx) =>
+    ctx.db.patch(
+      '_storage' as never,
+      kept.storageId as never,
+      { contentType: 'audio/mpeg' } as never,
+    ),
+  )
+  vi.useFakeTimers({ now: Date.now() + 90 * 60_000, toFake: ['Date'] })
+  try {
+    await t.mutation(internal.api.commands.sweepFiles, {})
+  } finally {
+    vi.useRealTimers()
+  }
+  expect(await exists()).toBe(true)
 })

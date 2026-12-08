@@ -13,7 +13,7 @@ import { formatTranscript } from '../../lib/transcript'
 import { getOwnedProject } from '../projects/queries'
 import { zoned } from '../../lib/time'
 import { callLinesTable, liveTurnsTable, phoneStatus } from './table'
-import { getOwnedCall, linesOf } from './queries'
+import { getOwnedCall, isFiller, linesOf } from './queries'
 import type { ObjectType } from 'convex/values'
 import type { Turn } from '../../lib/decide'
 import type { Experimental_DecisionModel } from 'ai'
@@ -301,7 +301,11 @@ const forgetLive = internalMutation({
       .withIndex('by_key', (q) => q.eq('key', key))
       .unique()
     if (!turn) return null
-    for (const piece of turn.pieces) await ctx.storage.delete(piece.storageId)
+    for (const piece of turn.pieces) {
+      // A kept filler is shared by every call in that voice.
+      if (await isFiller(ctx, piece.storageId)) continue
+      await ctx.storage.delete(piece.storageId)
+    }
     await ctx.db.delete('liveTurns', turn._id)
     return null
   },

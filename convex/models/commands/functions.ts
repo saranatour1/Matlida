@@ -7,6 +7,7 @@ import { internalMutation, internalQuery } from '../../_generated/server'
 import { languageModel } from '../../lib/ai'
 import { BUILT_IN_COMMANDS } from '../../lib/commands'
 import { authedMutation, authedQuery, zAuthedAction } from '../../lib/functions'
+import { isFiller } from '../calls/queries'
 import { removeComments } from '../comments/functions'
 import { getOwnedProject } from '../projects/queries'
 import { MAX_COMMANDS, getCommands } from './queries'
@@ -274,7 +275,8 @@ const HOUR = 60 * 60_000
 
 /**
  * Deletes files nothing keeps. Every file kept past an hour is a command's
- * markdown (call audio and recordings are deleted within minutes), so a file
+ * markdown (call audio and recordings are deleted within minutes, and kept
+ * fillers are in `fillers`), so a file
  * from one to two hours ago that no command points to was left by a run that
  * stopped halfway: a command save, a call piece or a recording. Hourly from
  * `crons.ts`; a file it already deleted is simply gone the next time, and a
@@ -323,6 +325,7 @@ const sweepFiles = internalMutation({
         .withIndex('by_recording', (q) => q.eq('phone.recording', file._id))
         .first()
       if (recording) continue
+      if (await isFiller(ctx, file._id)) continue
       await ctx.storage.delete(file._id)
       deleted++
     }

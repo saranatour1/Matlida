@@ -3,6 +3,7 @@ import { botsTable } from './models/bots/table'
 import {
   callLinesTable,
   callsTable,
+  fillersTable,
   liveTurnsTable,
 } from './models/calls/table'
 import { commandsTable } from './models/commands/table'
@@ -48,5 +49,6 @@ export default defineSchema({
   calls: callsTable,
   callLines: callLinesTable,
   liveTurns: liveTurnsTable,
+  fillers: fillersTable,
   videos: videosTable,
 })
