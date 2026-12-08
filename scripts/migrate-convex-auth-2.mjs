@@ -14,6 +14,8 @@
 //
 // Do 2 to 4 back to back. Without step 4, each Google or GitHub user gets a
 // new, empty user on their next sign-in, and `restore` lists anyone who did.
+// `restore` adds each account through the OAuth component's own mutation, one
+// `convex run` each, so a sign-in during it can't map one account twice.
 // If someone signs in between 2 and 3, the push fails its schema check and
 // changes nothing: run `clear` again, and keep the <file> you saved.
 //
@@ -151,41 +153,58 @@ if (command === 'clear') {
 }
 
 if (command === 'restore') {
+  if (!existsSync(file)) throw new Error(`no backup at ${file}`)
   const saved = readLinks(file)
   const conflicts = []
   for (const [provider, component] of Object.entries(COMPONENTS)) {
+    // `convex run` prints a result as JSON when piped, and nothing for null.
+    const run = (fn, args) => {
+      const out = convex(
+        [
+          'run',
+          '--component',
+          component,
+          '--codegen',
+          'disable',
+          '--typecheck',
+          'disable',
+          `provider:${fn}`,
+          JSON.stringify(args),
+        ],
+        { quiet: true },
+      ).trim()
+      return out ? JSON.parse(out) : null
+    }
     const existing = new Map(
       rows(component, 'accounts').map((a) => [a.providerAccountId, a.userId]),
     )
-    const missing = []
-    for (const link of saved.filter((l) => l.provider === provider)) {
-      const userId = existing.get(link.providerAccountId)
-      if (userId === undefined) missing.push(link)
-      else if (userId !== link.userId)
-        conflicts.push({ ...link, newUserId: userId })
-    }
-    if (missing.length) {
-      const path = tempFile(`${component}.jsonl`)
-      writeJsonl(
-        path,
-        missing.map(({ providerAccountId, userId }) => ({
-          providerAccountId,
-          userId,
-        })),
-      )
-      convex([
-        'import',
-        '--component',
-        component,
-        '--table',
-        'accounts',
-        '--append',
-        '-y',
-        path,
-      ])
+    let added = 0
+    let present = 0
+    for (const { providerAccountId, userId } of saved.filter(
+      (l) => l.provider === provider,
+    )) {
+      let now = existing.get(providerAccountId)
+      if (now === undefined) {
+        // The component's own insert, which rechecks in the same transaction,
+        // so a sign-in since the read above can't leave two accounts.
+        try {
+          run('_internal_dangerous_createAccount', {
+            providerAccountId,
+            userId,
+          })
+          added++
+          continue
+        } catch (error) {
+          now = run('getUserIdByAccount', { providerAccountId })
+          if (now === null) throw error
+        }
+      }
+      if (now === userId) present++
+      else
+        conflicts.push({ provider, providerAccountId, userId, newUserId: now })
     }
     console.log(
-      `${component}/accounts: added ${missing.length}, already there ${existing.size}`,
+      `${component}/accounts: added ${added}, already there ${present}`,
     )
   }
   if (conflicts.length) {
