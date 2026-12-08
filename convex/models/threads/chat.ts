@@ -15,6 +15,7 @@ import { components, internal } from '../../_generated/api'
 import { internalAction, internalQuery } from '../../_generated/server'
 import { transcriptionModel } from '../../lib/ai'
 import { budgetMessage, metered } from '../../lib/budget'
+import { hedged } from '../../lib/hedged'
 import {
   authedAction,
   authedMutation,
@@ -597,16 +598,15 @@ export const transcribeClip = async (
   storageId: Id<'_storage'>,
   /** What's spoken, as an ISO 639-1 code, when the user set it. */
   language?: Language,
+  /** Sends the clip again if the first try hasn't answered in this many ms, and takes the first answer. */
+  againAfterMs?: number,
 ) => {
   const audio = await ctx.storage.get(storageId)
   await ctx.storage.delete(storageId)
   if (!audio) throw new ConvexError('The recording was lost. Try again.')
-  return await transcribeBytes(
-    ctx,
-    userId,
-    new Uint8Array(await audio.arrayBuffer()),
-    language,
-  )
+  const bytes = new Uint8Array(await audio.arrayBuffer())
+  const hear = () => transcribeBytes(ctx, userId, bytes, language)
+  return await (againAfterMs ? hedged(hear, againAfterMs) : hear())
 }
 
 /** What's said in `audio`, charged to `userId`. */

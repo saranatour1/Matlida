@@ -11,6 +11,7 @@ import {
 } from '../../_generated/server'
 import { speechModel } from '../../lib/ai'
 import { metered } from '../../lib/budget'
+import { hedged } from '../../lib/hedged'
 import {
   AUDIO_VOICES,
   PCM_RATE,
@@ -116,19 +117,6 @@ type Speech = Awaited<ReturnType<typeof synthesize>>
  * from half a second to nearly two. At 0.7 s it went twice on most turns.
  */
 const SPEECH_AGAIN_MS = 1000
-
-/** `start()`, and once more if the first hasn't answered within `ms`; the first to answer wins. */
-const hedged = async <T>(start: () => Promise<T>, ms: number) => {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const again = new Promise<T>((resolve, reject) => {
-    timer = setTimeout(() => start().then(resolve, reject), ms)
-  })
-  try {
-    return await Promise.any([start(), again])
-  } finally {
-    clearTimeout(timer)
-  }
-}
 
 /** A first piece up to this size goes in the live turn itself, so it plays without a trip to file storage. */
 const INLINE_MAX_BYTES = 256 * 1024
@@ -390,6 +378,12 @@ const answerTurn = internalAction({
   },
 })
 
+/**
+ * Past this, a turn's clip is sent to be transcribed a second time and the
+ * first answer is used: on dev it usually took 0.5 to 2 s, and now and then 9.
+ */
+const HEAR_AGAIN_MS = 1500
+
 /** What the turn's clip says. When nothing, the live turn is closed and the result is empty. */
 const hearTurn = async (ctx: ActionCtx, turn: TurnArgs) => {
   const heard = await transcribeClip(
@@ -397,6 +391,7 @@ const hearTurn = async (ctx: ActionCtx, turn: TurnArgs) => {
     turn.userId,
     turn.storageId,
     turn.language as Language | undefined,
+    HEAR_AGAIN_MS,
   )
   if (!heard.text) {
     await ctx.runMutation(internal.api.calls.updateLive, {
