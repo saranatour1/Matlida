@@ -185,6 +185,21 @@ test('a first piece slow to voice is voiced again, and the first answer plays', 
   vi.mocked(generateSpeech).mockImplementation(speak!)
 })
 
+test('a clip slow to transcribe is sent again, and the first answer is used', async () => {
+  heard.text = 'Hello again'
+  vi.mocked(transcribe).mockClear()
+  // The first try never answers; the second, 1.5 s later, does.
+  vi.mocked(transcribe).mockImplementationOnce(
+    () => new Promise(() => undefined),
+  )
+  const { asAda, projectId, clip, talk } = await setup()
+  const result = await talk(asAda, { projectId, storageId: await clip() })
+  expect(vi.mocked(transcribe)).toHaveBeenCalledTimes(2)
+  expect(
+    await asAda.query(api.api.calls.live, { key: result.liveKey }),
+  ).toMatchObject({ heard: 'Hello again', done: true })
+})
+
 test('a turn records how long hearing, the first text and the first words took', async () => {
   heard.text = 'Hello Matilda'
   decisions.over = 0
