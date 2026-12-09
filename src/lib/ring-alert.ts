@@ -19,7 +19,7 @@ export const alertRing = (from: string) => {
     canNotify() && Notification.permission === 'granted' && !document.hasFocus()
       ? new Notification(`${from} is calling`, {
           body: 'Answer in Matilda.',
-          icon: '/logo.svg',
+          icon: '/logo.png',
           tag: 'ring',
           requireInteraction: true,
         })
