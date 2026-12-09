@@ -126,6 +126,8 @@ type Reply = {
   model?: string
   /** Stops reading the reply as it streams in. */
   stop: () => void
+  /** For a reply to something you said: its turn, and when your last word was, by `performance.now()`. */
+  timing?: { turnKey: string; saidAt: number }
 }
 
 type Line = {
@@ -163,6 +165,7 @@ function useVoiceCall({
   const [lines, setLines] = React.useState<Array<Line>>([])
   const session = React.useRef<Session | null>(null)
   const end = useMutation(api.calls.end)
+  const soundStarted = useMutation(api.calls.soundStarted)
   // Read when a turn is sent, which can be long after this render.
   const token = React.useRef<string | null>(null)
   token.current = useAuthToken()
@@ -217,7 +220,9 @@ function useVoiceCall({
           (state.heardAt ?? 0) - LEAD_MS,
           state.lastVoice + TAIL_MS,
         )
-        void send(s, speech, cutOff)
+        // Your last word, moved from the audio's clock to the page's.
+        const saidAt = performance.now() - (now - state.lastVoice)
+        void send(s, speech, cutOff, saidAt)
         return
       }
       if (event === 'resume') resume(s)
@@ -225,7 +230,12 @@ function useVoiceCall({
     }
   }
 
-  async function send(s: Session, clip: Blob, cutOff: boolean) {
+  async function send(
+    s: Session,
+    clip: Blob,
+    cutOff: boolean,
+    saidAt: number,
+  ) {
     setStatus('thinking')
     if (cutOff) {
       setLines((l) => {
@@ -235,7 +245,9 @@ function useVoiceCall({
     }
     // A turn before the opening line arrived still joins the answered call.
     s.callId ??= (await s.opening)?.callId
+    const turnKey = crypto.randomUUID()
     const reply = follow(s)
+    reply.reply.timing = { turnKey, saidAt }
     listen(s)
     try {
       for await (const event of postTurn(
@@ -245,7 +257,7 @@ function useVoiceCall({
           timeZone: localTimeZone(),
           callId: s.callId,
           interrupted: cutOff || undefined,
-          liveKey: crypto.randomUUID(),
+          liveKey: turnKey,
           voice: pick<CallVoice>(getCallVoice()),
           audioVoice: pick<AudioVoice>(getCallAudioVoice()),
           language: pick<Language>(getCallLanguage()),
@@ -344,9 +356,33 @@ function useVoiceCall({
     // A piece that won't play is skipped, so the reply carries on.
     el.onerror = next
     reply.playing = { el }
+    if (reply.timing && !reply.next && !offset) timeFirstSound(s, reply, el)
     caption(reply)
     setStatus('speaking')
     void el.play().catch(next)
+  }
+
+  /** Keeps how long the reply's first sound took after your last word, once it's actually playing. */
+  function timeFirstSound(s: Session, reply: Reply, el: HTMLAudioElement) {
+    const { timing } = reply
+    reply.timing = undefined
+    el.addEventListener(
+      'playing',
+      () => {
+        if (!timing || !s.callId) return
+        // The sound still has the output's own delay to reach the speakers.
+        const ms =
+          performance.now() -
+          timing.saidAt +
+          (s.audio.outputLatency || 0) * 1000
+        void soundStarted({
+          callId: s.callId,
+          turnKey: timing.turnKey,
+          ms,
+        }).catch(() => undefined)
+      },
+      { once: true },
+    )
   }
 
   /** Adds the piece starting now to the reply's caption. */

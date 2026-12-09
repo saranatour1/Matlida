@@ -26,6 +26,9 @@ export const formatTranscript = ({
     firstMs?: number
     heardMs?: number
     textMs?: number
+    liveFirstMs?: number
+    routedMs?: number
+    saidToSoundMs?: number
     cutOff?: boolean
     _creationTime: number
   }>
@@ -47,7 +50,13 @@ export const formatTranscript = ({
       line.queueMs === undefined
         ? ''
         : `started in ${seconds(line.queueMs)}, `,
+      line.liveFirstMs === undefined
+        ? ''
+        : `live audio in ${seconds(line.liveFirstMs)}, `,
       line.heardMs === undefined ? '' : `heard in ${seconds(line.heardMs)}, `,
+      line.routedMs === undefined
+        ? ''
+        : `routed in ${seconds(line.routedMs)}, `,
       line.textMs === undefined
         ? ''
         : `first text in ${seconds(line.textMs)}, `,
@@ -58,8 +67,12 @@ export const formatTranscript = ({
         : line.ms === undefined
           ? ''
           : `, replied in ${seconds(line.ms)}`
+    const waited =
+      line.saidToSoundMs === undefined
+        ? ''
+        : `, heard back ${seconds(line.saidToSoundMs)} after the last word`
     const cut = line.cutOff ? ' (you cut in)' : ''
-    return `[${clock(line._creationTime - start)}] ${who}${took}: ${line.text}${cut}`
+    return `[${clock(line._creationTime - start)}] ${who}${waited}${took}: ${line.text}${cut}`
   })
   return [...head, ...(body.length ? body : ['Nothing was said.'])].join('\n')
 }

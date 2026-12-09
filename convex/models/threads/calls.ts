@@ -532,6 +532,7 @@ const heard = internalMutation({
       threadId: turn.threadId,
       who: 'you',
       text: turn.text,
+      turnKey: turn.liveKey,
       afterCutOff: turn.interrupted,
     })
     await ctx.db.insert('usage', {
@@ -639,6 +640,8 @@ const replyTo = async (
   const { userId, callId, liveKey: key } = turn
   const queueMs = Date.now() - turn.startedAt
   const stop = new AbortController()
+  /** When the live answer's first audio came, even while it was held back. */
+  let liveFirstMs: number | undefined
   const live = startHeld((onAudio) => {
     const held = new AbortController()
     stop.signal.addEventListener('abort', () => held.abort())
@@ -655,7 +658,10 @@ const replyTo = async (
           voice: turn.audioVoice,
           language: turn.language as Language | undefined,
         },
-        onAudio,
+        (pcm, transcript) => {
+          liveFirstMs ??= Date.now() - turn.startedAt
+          return onAudio(pcm, transcript)
+        },
         held.signal,
       ),
       stop: () => held.abort(),
@@ -773,6 +779,7 @@ const replyTo = async (
     }
   }
   const quickness = said.command ? null : await deciding
+  const routedMs = Date.now() - turn.startedAt
   const quick =
     !said.command &&
     said.current &&
@@ -898,6 +905,8 @@ const replyTo = async (
         heardMs,
         textMs,
         firstMs,
+        liveFirstMs,
+        routedMs,
       })
     }
     // Waited on last: a late routing score shouldn't hold up the turn.

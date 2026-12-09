@@ -84,6 +84,14 @@ export const callLinesTable = defineTable({
   /** For a reply: how long until what you said was transcribed, and until the reply's first text. */
   heardMs: v.optional(v.number()),
   textMs: v.optional(v.number()),
+  /** For a reply: when the live audio model's first audio came, whether or not it played. */
+  liveFirstMs: v.optional(v.number()),
+  /** For a reply: when it was decided who answers, the live audio model or the assistant. */
+  routedMs: v.optional(v.number()),
+  /** For what you said on an in-app call: its turn's key, so the browser can add `saidToSoundMs`. */
+  turnKey: v.optional(v.string()),
+  /** For what you said on an in-app call: from your last word to the reply's first sound, timed by the browser. */
+  saidToSoundMs: v.optional(v.number()),
   /** For a reply: you talked over it before it finished. */
   cutOff: v.optional(v.boolean()),
 }).index('by_call', ['callId'])
