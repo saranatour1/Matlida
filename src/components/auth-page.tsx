@@ -19,7 +19,7 @@ export function AuthPage({
       <FieldGroup>
         <div className="flex flex-col items-center gap-2 text-center">
           <Link to="/" className="flex flex-col items-center gap-2 font-medium">
-            <img src="/logo.svg" alt="" className="size-12 rounded-xl" />
+            <img src="/logo.png" alt="" className="size-12 rounded-xl" />
             <span className="sr-only">Matilda</span>
           </Link>
           <h1 className="text-xl font-bold">{title}</h1>
