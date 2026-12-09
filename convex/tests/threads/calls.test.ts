@@ -262,6 +262,42 @@ test('a turn records how long hearing, the first text and the first words took',
   expect(firstMs).toBeLessThanOrEqual(ms)
 })
 
+test('the browser’s time from your last word to the first sound is kept on what you said, once, and only by you', async () => {
+  heard.text = 'What is the capital of France?'
+  decisions.quick = 0.95
+  const { t, asAda, asBob, projectId, talk } = await setup()
+  const turnKey = crypto.randomUUID()
+  const { callId } = await talk(asAda, { projectId, liveKey: turnKey })
+  decisions.quick = 0
+
+  await expect(
+    asBob.mutation(api.api.calls.soundStarted, { callId, turnKey, ms: 1 }),
+  ).rejects.toThrow()
+  await asAda.mutation(api.api.calls.soundStarted, {
+    callId,
+    turnKey: 'another turn',
+    ms: 2,
+  })
+  await asAda.mutation(api.api.calls.soundStarted, { callId, turnKey, ms: -5 })
+  await asAda.mutation(api.api.calls.soundStarted, { callId, turnKey, ms: 900 })
+  await asAda.mutation(api.api.calls.soundStarted, { callId, turnKey, ms: 1500 })
+
+  const [said, reply] = await asAda.query(api.api.calls.transcript, {
+    id: callId,
+  })
+  expect(said).toMatchObject({ who: 'you', turnKey, saidToSoundMs: 900 })
+  // The live answer's first audio is timed even while routing holds it back.
+  expect(reply).toMatchObject({
+    who: 'them',
+    liveFirstMs: expect.any(Number),
+    routedMs: expect.any(Number),
+  })
+  expect(reply.routedMs).toBeGreaterThanOrEqual(reply.heardMs ?? 0)
+  expect(await t.query(internal.api.calls.latency, {})).toMatch(
+    /saidToSoundMs\s+n=1\s+p50\s+900/,
+  )
+})
+
 test('when the call is judged done, she says goodbye and the call hangs up after it', async () => {
   heard.text = "That's all, thanks"
   decisions.over = 0.9
@@ -671,7 +707,7 @@ test('a call keeps every line from its first turn, for you only', async () => {
   expect(text).toContain('Call with Matilda')
   expect(text).toMatch(/\] You: Hello Matilda/)
   expect(text).toMatch(
-    /\] Matilda, started in \d+\.\d s, heard in \d+\.\d s, first text in \d+\.\d s, first words in \d+\.\d s, all of it in \d+\.\d s: Sure, talk soon\./,
+    /\] Matilda, started in \d+\.\d s, live audio in \d+\.\d s, heard in \d+\.\d s, routed in \d+\.\d s, first text in \d+\.\d s, first words in \d+\.\d s, all of it in \d+\.\d s: Sure, talk soon\./,
   )
 
   await expect(

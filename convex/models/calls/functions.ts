@@ -35,6 +35,9 @@ const lineArgs = {
     'firstMs',
     'heardMs',
     'textMs',
+    'liveFirstMs',
+    'routedMs',
+    'turnKey',
   ).fields,
   /** You talked over the call's last reply before saying this. */
   afterCutOff: v.optional(v.boolean()),
@@ -90,6 +93,62 @@ const end = authedMutation({
   handler: async (ctx, { id }) => {
     const call = await getOwnedCall(ctx, ctx.userId, id)
     if (!call.endedAt) await ctx.db.patch('calls', id, { endedAt: Date.now() })
+  },
+})
+
+/** Longer than this from your last word to the reply's first sound isn't a timing worth keeping. */
+const MAX_SOUND_MS = 120_000
+
+/**
+ * The browser's timing of one in-app call turn, from your last word to the
+ * reply's first sound, kept on what you said. Kept once per turn.
+ */
+const soundStarted = authedMutation({
+  args: { callId: v.id('calls'), turnKey: v.string(), ms: v.number() },
+  handler: async (ctx, { callId, turnKey, ms }) => {
+    await getOwnedCall(ctx, ctx.userId, callId)
+    if (!(ms >= 0 && ms <= MAX_SOUND_MS)) return
+    const lines = await linesOf(ctx, callId).order('desc').take(20)
+    const said = lines.find((l) => l.who === 'you' && l.turnKey === turnKey)
+    if (!said || said.saidToSoundMs !== undefined) return
+    await ctx.db.patch('callLines', said._id, {
+      saidToSoundMs: Math.round(ms),
+    })
+  },
+})
+
+const STAGES = [
+  'saidToSoundMs',
+  'queueMs',
+  'liveFirstMs',
+  'heardMs',
+  'routedMs',
+  'textMs',
+  'firstMs',
+] as const
+
+/**
+ * How long the latest call turns took at each stage, across all calls: the
+ * 50th and 90th percentile. For the CLI: `pnpm exec convex run api/calls:latency`.
+ */
+const latency = internalQuery({
+  args: { lines: v.optional(v.number()) },
+  returns: v.string(),
+  handler: async (ctx, { lines = 200 }) => {
+    const recent = await ctx.db.query('callLines').order('desc').take(lines)
+    const rows = STAGES.map((stage) => {
+      const values = recent
+        .flatMap((line) => (line[stage] === undefined ? [] : [line[stage]]))
+        .sort((a, b) => a - b)
+      const at = (p: number) =>
+        values.length
+          ? `${values[Math.min(values.length - 1, Math.floor(p * values.length))]}`
+          : '-'
+      return `${stage.padEnd(14)} n=${String(values.length).padEnd(5)} p50 ${at(0.5).padStart(6)}  p90 ${at(0.9).padStart(6)}`
+    })
+    return [`The latest ${recent.length} call lines, in ms:`, ...rows].join(
+      '\n',
+    )
   },
 })
 
@@ -396,9 +455,11 @@ export const callLogApi = {
   phoneState,
   addLine,
   end,
+  soundStarted,
   history,
   transcript,
   conversation,
   dump,
+  latency,
   forgetLive,
 }

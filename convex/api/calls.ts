@@ -17,10 +17,12 @@ export const {
 export const {
   addLine,
   end,
+  soundStarted,
   history,
   transcript,
   conversation,
   dump,
+  latency,
   forgetLive,
   startPhone,
   phoneCall,
