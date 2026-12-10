@@ -4,7 +4,7 @@ import type { LanguageModelMiddleware } from 'ai'
 /**
  * Put between the instructions that stay the same and the ones that change
  * each reply (the time, a talked-over note, a command). `cachePrompt` sends
- * what comes after it at the very end of the prompt, so the tools, the
+ * what comes after it with the message being answered, so the tools, the
  * unchanging instructions and the history before it can all be cached.
  */
 export const CHANGES_EACH_REPLY = '\n<<changes each reply>>\n'
@@ -31,12 +31,15 @@ const markLast = (message: LanguageModelV4Message): LanguageModelV4Message => {
 
 /**
  * Lays out each model call for prompt caching. The instructions are split at
- * `CHANGES_EACH_REPLY`, and the part that changes goes after the history, in
- * the last user turn. With `cache`, Anthropic's prompt caching is marked
- * through the gateway twice: after the unchanging instructions, and on the
- * last message before the note. Each step of a reply then reads the earlier
- * steps back, and the next reply reads this one's history, for a tenth of
- * the price. Other models cache a repeated prefix on their own.
+ * `CHANGES_EACH_REPLY`, and the part that changes is added to the message
+ * being answered, the last user message. It stays there on later steps: as
+ * a message of its own after a tool result, it read as a new request, and a
+ * command's instructions in it ran the tool again every step. With `cache`,
+ * Anthropic's prompt caching is marked through the gateway twice: after the
+ * unchanging instructions, and on the prompt's last message. Each step of a
+ * reply then reads the earlier steps back, and the next reply reads this
+ * one's history, for a tenth of the price. Other models cache a repeated
+ * prefix on their own.
  */
 export const cachePrompt = (cache: boolean): LanguageModelMiddleware => ({
   specificationVersion: 'v4',
@@ -55,20 +58,22 @@ export const cachePrompt = (cache: boolean): LanguageModelMiddleware => ({
     const last = prompt.at(-1)
     const history =
       cache && last ? [...prompt.slice(0, -1), markLast(last)] : prompt
-    const end = history.at(-1)
-    if (!notes.length || !end) {
-      return Promise.resolve({ ...params, prompt: history })
-    }
+    if (!notes.length) return Promise.resolve({ ...params, prompt: history })
     const note = {
       type: 'text',
       text: `<this_reply>\n${notes.join('\n')}\n</this_reply>`,
     } as const
+    const answering = history.map((m) => m.role).lastIndexOf('user')
     return Promise.resolve({
       ...params,
       prompt:
-        end.role === 'user'
-          ? [...history.slice(0, -1), { ...end, content: [...end.content, note] }]
-          : [...history, { role: 'user', content: [note] }],
+        answering === -1
+          ? [...history, { role: 'user', content: [note] }]
+          : history.map((message, i) =>
+              i === answering && message.role === 'user'
+                ? { ...message, content: [...message.content, note] }
+                : message,
+            ),
     })
   },
 })
