@@ -1,4 +1,4 @@
-/** `lib/budget` for tests: no caps and no metering, on the mocked models. */
+/** `lib/budget` for tests: no limits and no metering, on the mocked models. */
 import * as ai from './lib/ai'
 import { MODELS } from './lib/models'
 import type { LanguageModel } from 'ai'
@@ -35,7 +35,18 @@ export const metered = async <T>(
   _opts: unknown,
   run: () => Promise<{ result: T; cost: number }>,
 ) => (await run()).result
-export const ensureBudget = () => Promise.resolve()
-export const budgetOf = () => Promise.resolve({ spent: 0, cap: 12 })
+const unused = (cap: number) => ({
+  value: cap,
+  ts: 0,
+  cap,
+  period: 1,
+  start: 0,
+})
+export const budgetOf = () =>
+  Promise.resolve({
+    window: unused(5),
+    week: unused(25),
+    credit: unused(10),
+  })
 export const budgetMessage = () => null
-export const BUDGET_USD = 12
+export const chargeSpent = () => Promise.resolve()

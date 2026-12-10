@@ -13,7 +13,7 @@ export const MODELS = {
   decide: '~typesafe/jev-latest',
   /** OpenAI's Decisions model, for calls: whether a turn needs the assistant's tools, and whether to hang up. */
   callDecide: 'openai/gpt-6-luna-decisions',
-  image: 'openai/gpt-image-1',
+  image: 'openai/gpt-image-2',
   video: 'google/veo-3.1-fast',
 } as const
 
@@ -75,10 +75,10 @@ export const JOBS = {
   },
   speech: {
     group: 'Voice',
-    name: 'Speaking on calls',
+    name: 'Speaking',
     model: 'Kokoro 82M',
     maker: 'hexgrad',
-    note: 'Reads replies out on calls, in each assistant’s own voice.',
+    note: 'Reads replies out on calls, in each assistant’s own voice, and /voice clips. Pick another for /voice per chat in the prompt box.',
   },
   audioChat: {
     group: 'Voice',
@@ -90,16 +90,16 @@ export const JOBS = {
   image: {
     group: 'Images and video',
     name: 'Images',
-    model: 'GPT Image 1',
+    model: 'GPT Image 2',
     maker: 'OpenAI',
-    note: '/image: pictures from a description, saved in your Convex storage.',
+    note: '/image: pictures from a description, saved in your Convex storage. Pick another per chat in the prompt box.',
   },
   video: {
     group: 'Images and video',
     name: 'Videos',
     model: 'Veo 3.1 Fast',
     maker: 'Google',
-    note: '/video: 8-second clips from a description, made in the background and saved in your Convex storage.',
+    note: '/video: 8-second clips from a description, made in the background and saved in your Convex storage. Pick another per chat in the prompt box.',
   },
 } satisfies Record<
   Job,
@@ -149,6 +149,135 @@ export const voiceFor = (name: string): (typeof VOICES)[number] => {
   for (const char of name) hash = (hash * 31 + char.charCodeAt(0)) >>> 0
   return VOICES[1 + (hash % (VOICES.length - 1))]
 }
+
+/** What `/image`, `/video` and `/voice` make, each with its own model. */
+export type MediaKind = 'image' | 'video' | 'voice'
+
+/** A picture, video or speech model the prompt box offers. A speech model names the voice it speaks in. */
+export type MediaModel = {
+  name: string
+  maker: string
+  note: string
+  voice?: string
+}
+
+/**
+ * The models the prompt box offers for `/image`, `/video` and `/voice`, by
+ * gateway id; the first of each is the default (`MODELS`). All are served by
+ * the gateway (`GET /v1/models`). The defaults and Gemini 2.5 Flash Image were
+ * tried live; the rest are listed, not tried.
+ */
+export const MEDIA_MODELS = {
+  image: {
+    'openai/gpt-image-2': {
+      name: 'GPT Image 2',
+      maker: 'OpenAI',
+      note: 'The default: follows the prompt closely.',
+    },
+    'google/gemini-3.1-flash-image': {
+      name: 'Gemini 3.1 Flash Image',
+      maker: 'Google',
+      note: 'Fast, good with text in pictures.',
+    },
+    'google/gemini-3-pro-image': {
+      name: 'Gemini 3 Pro Image',
+      maker: 'Google',
+      note: 'Google’s most detailed.',
+    },
+    'google/gemini-2.5-flash-image': {
+      name: 'Gemini 2.5 Flash Image',
+      maker: 'Google',
+      note: 'Quick and cheap.',
+    },
+    'black-forest-labs/flux.2-pro': {
+      name: 'FLUX.2 Pro',
+      maker: 'Black Forest Labs',
+      note: 'Photo-real.',
+    },
+    'bytedance-seed/seedream-5-5': {
+      name: 'Seedream 5.5',
+      maker: 'ByteDance',
+      note: 'Rich, painterly styles.',
+    },
+    'recraft/recraft-v4.1': {
+      name: 'Recraft V4.1',
+      maker: 'Recraft',
+      note: 'Design, logos and illustration.',
+    },
+  },
+  video: {
+    'google/veo-3.1-fast': {
+      name: 'Veo 3.1 Fast',
+      maker: 'Google',
+      note: 'The default: quick, with sound.',
+    },
+    'google/veo-3.1': {
+      name: 'Veo 3.1',
+      maker: 'Google',
+      note: 'Best quality, slower and dearer.',
+    },
+    'google/veo-3.1-lite': {
+      name: 'Veo 3.1 Lite',
+      maker: 'Google',
+      note: 'Cheapest.',
+    },
+  },
+  voice: {
+    'hexgrad/kokoro-82m': {
+      name: 'Kokoro 82M',
+      maker: 'hexgrad',
+      note: 'The default: each assistant’s own voice.',
+    },
+    'google/gemini-3.8-flash-tts': {
+      name: 'Gemini 3.8 Flash TTS',
+      maker: 'Google',
+      note: 'Expressive, many languages.',
+      voice: 'Kore',
+    },
+    'deepgram/aura-2': {
+      name: 'Aura 2',
+      maker: 'Deepgram',
+      note: 'Clear and quick.',
+      voice: 'thalia',
+    },
+  },
+} satisfies Record<MediaKind, Record<string, MediaModel>>
+
+/** Each kind's default: the app's own job model. */
+export const MEDIA_DEFAULTS = {
+  image: MODELS.image,
+  video: MODELS.video,
+  voice: MODELS.speech,
+} satisfies Record<MediaKind, string>
+
+/** Whether `id` is one of the models the prompt box offers for `kind`. */
+export const isMediaModel = (kind: MediaKind, id: string) =>
+  Object.hasOwn(MEDIA_MODELS[kind], id)
+
+/** An assistant's picks for `/image`, `/video` and `/voice`. */
+export type MediaPicks = {
+  imageModel?: string
+  videoModel?: string
+  voiceModel?: string
+}
+
+/** The model `kind` runs on for an assistant: its pick while still listed, else the default. */
+export const mediaModelFor = (kind: MediaKind, picks: MediaPicks) => {
+  const picked = picks[`${kind}Model`]
+  return picked && isMediaModel(kind, picked) ? picked : MEDIA_DEFAULTS[kind]
+}
+
+/** The voice `model` speaks in for the assistant called `name`: its own on Kokoro, else the model's one voice. */
+export const voiceOf = (model: string, name: string) => {
+  const listed = (MEDIA_MODELS.voice as Partial<Record<string, MediaModel>>)[
+    model
+  ]
+  return listed?.voice ?? voiceFor(name)
+}
+
+/** Whether `command` (`/image`, `/video` or `/voice` without the slash) makes media. */
+export const isMediaKind = (command?: string): command is MediaKind =>
+  command === 'image' || command === 'video' || command === 'voice'
 
 /** A chat model the app offers, as the menus show it. */
 export type ChatModel = { name: string; maker: string; note: string }

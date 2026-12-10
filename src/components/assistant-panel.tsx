@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { useMutation, useQuery } from 'convex/react'
+import { DateTime } from 'luxon'
 import {
   AlarmClockIcon,
   CopyIcon,
@@ -43,6 +44,36 @@ const CONVEX_DOLLARS_PER_MS = (0.0625 * 0.3) / 3_600_000
 
 const usd = (n: number) =>
   n === 0 ? '$0' : n < 0.01 ? `$${n.toFixed(4)}` : `$${n.toFixed(2)}`
+
+/** A limit as `api.usage.budget` sends it: what was left at the start of window `ts`. */
+type Limit = {
+  value: number
+  ts: number
+  cap: number
+  period: number
+  start: number
+}
+
+/** What's left of `limit` now, after the windows that passed, and when it next starts over. */
+const leftOf = ({ value, ts, cap, period, start }: Limit, now: number) => {
+  const windows = Math.floor((now - ts) / period)
+  return {
+    left: Math.max(0, Math.min(value + cap * windows, cap)),
+    resetsAt: start + (Math.floor((now - start) / period) + 1) * period,
+  }
+}
+
+/** A 5-hour or weekly limit's stat. Every assistant and call counts. */
+function LimitStat({ label, limit }: { label: string; limit: Limit }) {
+  const { left, resetsAt } = leftOf(limit, Date.now())
+  return (
+    <Stat
+      label={label}
+      value={`${usd(left)} left`}
+      hint={`of ${usd(limit.cap)}, starts over ${DateTime.fromMillis(resetsAt).toRelative()}`}
+    />
+  )
+}
 
 const KIND_ICON = {
   reply: MessageSquareIcon,
@@ -318,16 +349,16 @@ function CostsTab({ threadId }: { threadId?: string }) {
   return (
     <>
       {budget && (
-        <Section title="This month">
-          <Stat
-            label="AI budget"
-            value={`${usd(budget.spent)} of ${usd(budget.cap)}`}
-            hint={
-              budget.spent >= budget.cap
-                ? 'Used up. It starts over on the 1st.'
-                : `${usd(budget.cap - budget.spent)} left, every assistant and call included`
-            }
-          />
+        <Section title="AI limits">
+          <div className="grid grid-cols-3 gap-2">
+            <LimitStat label="5 hours" limit={budget.window} />
+            <LimitStat label="This week" limit={budget.week} />
+            <Stat
+              label="One-time credit"
+              value={`${usd(Math.max(0, budget.credit.value))} left`}
+              hint={`of ${usd(budget.credit.cap)}, used once a limit runs out`}
+            />
+          </div>
         </Section>
       )}
       <Section title="This chat">

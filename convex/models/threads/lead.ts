@@ -3,9 +3,9 @@ import { z } from 'zod'
 import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai'
 import { gatewayCost } from '../usage/functions'
 import { components, internal } from '../../_generated/api'
-import { withoutAttachments } from '../../lib/attachments'
+import { imagesAsFiles, withoutAttachments } from '../../lib/attachments'
 import { budgetedModel } from '../../lib/budget'
-import { CHANGES_EACH_REPLY, splitInstructions } from '../../lib/cache'
+import { CHANGES_EACH_REPLY, cachePrompt } from '../../lib/cache'
 import { GOODBYE_WORD } from '../../lib/decide'
 import { EFFORTS, LANGUAGES, MODELS } from '../../lib/models'
 import { zoned } from '../../lib/time'
@@ -62,8 +62,9 @@ const style = (via: Via, language?: Language) => {
 
 /**
  * What changes from one reply to the next: whether the user talked over the
- * last one, the time, and a command they ran. It goes last, after
- * `CHANGES_EACH_REPLY`, so everything before it is cached.
+ * last one, the time, and a command they ran. It goes after
+ * `CHANGES_EACH_REPLY`, and `cachePrompt` sends it after the history, so
+ * everything before it is cached.
  */
 const thisReply = ({
   timeZone = 'UTC',
@@ -150,7 +151,7 @@ const modelFor = (
           providerOptions: { convexGateway: { reasoningEffort: effort } },
         },
       }),
-      splitInstructions(id.startsWith('anthropic/')),
+      cachePrompt(id.startsWith('anthropic/')),
     ],
   })
 }
@@ -291,7 +292,7 @@ export const createAgent = (
     tools: tools
       ? Object.fromEntries(
           Object.entries({
-            ...assistantTools(project, name),
+            ...assistantTools(project, name, bot ?? project),
             ...askTools(project, members, EFFORTS[effort].botCalls),
           }).filter(
             ([tool]) =>
@@ -307,7 +308,7 @@ export const createAgent = (
     // Only the message being answered sends its attachments; older ones are notes.
     contextHandler: (_ctx, c) => [
       ...[...c.search, ...c.recent, ...c.inputMessages].map(withoutAttachments),
-      ...c.inputPrompt,
+      ...c.inputPrompt.map(imagesAsFiles),
       ...c.existingResponses,
     ],
     usageHandler: recordUsage(project, model, chargeTo),

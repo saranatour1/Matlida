@@ -78,7 +78,7 @@ Type `/` in the message box to pick one, or ask an assistant "what can you do?" 
 
 | Group                      | Commands                                                                                                                                                                  |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Make things                | `/create` (say what you want made, and it works out how), `/image`, `/video`, `/chart`, `/doc`, `/email`, `/posts`, `/preview`                                            |
+| Make things                | `/create` (say what you want made, and it works out how), `/image`, `/video`, `/voice`, `/chart`, `/doc`, `/email`, `/posts`, `/preview`                                            |
 | Pages that stay up to date | `/report`, `/memo`, `/dashboard`                                                                                                                                          |
 | Plan and do                | `/plan` (save a plan), `/run` (plan it and work through it step by step), `/today`, `/dayplan`, `/trip`, `/todo`, `/focus`, `/workout`                                    |
 | Decide and solve           | `/decide` (Jev picks between options), `/make-my-problems-go-away` (can AI do this, or should a person?), `/fix`, `/convex`, `/compare`, `/research`, `/explain`, `/tldr` |

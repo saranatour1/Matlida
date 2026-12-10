@@ -306,7 +306,6 @@ export declare const components: {
   photon: import("@photon-ai/convex/_generated/component.js").ComponentApi<"photon">;
   resend: import("@convex-dev/resend/_generated/component.js").ComponentApi<"resend">;
   rateLimiter: import("@convex-dev/rate-limiter/_generated/component.js").ComponentApi<"rateLimiter">;
-  aiBudget: import("@convex-dev/ai-budget/_generated/component.js").ComponentApi<"aiBudget">;
   shopping: import("../components/shopping/_generated/component.js").ComponentApi<"shopping">;
   study: import("../components/study/_generated/component.js").ComponentApi<"study">;
   workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;

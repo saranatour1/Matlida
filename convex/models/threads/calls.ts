@@ -95,7 +95,7 @@ const synthesize = async (
     { userId, model: MODELS.speech, estimate: 0.01 },
     async () => {
       const spoken = await generateSpeech({
-        model: speechModel,
+        model: speechModel(),
         text: text.slice(0, MAX_SPOKEN),
         voice: spokenBy,
         abortSignal: AbortSignal.timeout(SPEECH_TIMEOUT_MS),

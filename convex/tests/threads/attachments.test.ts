@@ -111,10 +111,13 @@ test('only the message being answered sends its attachments', async () => {
     vi.useRealTimers()
     await t.finishInProgressScheduledFunctions()
   }
+  // Leaves out the reply's own note (the time), which `cachePrompt` adds.
   const userParts = (prompt: LanguageModelV4Prompt) =>
     prompt.flatMap((m) =>
       m.role === 'user'
-        ? m.content.map((p) => (p.type === 'text' ? p.text : p.type))
+        ? m.content
+            .map((p) => (p.type === 'text' ? p.text : p.type))
+            .filter((part) => !part.startsWith('<this_reply>'))
         : [],
     )
   prompts.length = 0

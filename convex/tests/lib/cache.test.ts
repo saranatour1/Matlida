@@ -1,44 +1,106 @@
 import { expect, test } from 'vitest'
-import { CHANGES_EACH_REPLY, splitInstructions } from '../../lib/cache'
-import type { LanguageModelV4CallOptions } from '@ai-sdk/provider'
+import { CHANGES_EACH_REPLY, cachePrompt } from '../../lib/cache'
+import type {
+  LanguageModelV4Message,
+  LanguageModelV4ToolResultPart,
+} from '@ai-sdk/provider'
 
-const split = async (cache: boolean, system: string) => {
-  const params = {
-    prompt: [
-      { role: 'system', content: system },
-      { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
-    ],
-  } as LanguageModelV4CallOptions
-  const out = await splitInstructions(cache).transformParams?.({
+const CACHED = {
+  openaiCompatible: { cache_control: { type: 'ephemeral' } },
+}
+const system = `Be kind.${CHANGES_EACH_REPLY}It is now 5 pm.`
+const note = { type: 'text', text: '<this_reply>\nIt is now 5 pm.\n</this_reply>' }
+
+const lay = async (cache: boolean, prompt: Array<LanguageModelV4Message>) => {
+  const out = await cachePrompt(cache).transformParams?.({
     type: 'stream',
-    params,
+    params: { prompt },
     model: {} as never,
   })
   return out?.prompt
 }
 
-test('the unchanging instructions are cached, and what changes each reply comes after', async () => {
+test('the first step marks the instructions and the message being answered, and the note goes after it', async () => {
   expect(
-    await split(true, `Be kind.${CHANGES_EACH_REPLY}It is now 5 pm.`),
+    await lay(true, [
+      { role: 'system', content: system },
+      { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+    ]),
   ).toEqual([
+    { role: 'system', content: 'Be kind.', providerOptions: CACHED },
     {
-      role: 'system',
-      content: 'Be kind.',
-      providerOptions: {
-        openaiCompatible: { cache_control: { type: 'ephemeral' } },
-      },
+      role: 'user',
+      content: [{ type: 'text', text: 'Hi', providerOptions: CACHED }, note],
     },
-    { role: 'system', content: 'It is now 5 pm.' },
-    { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
   ])
 })
 
-test('models without caching get the same split, unmarked', async () => {
+test('a later step marks the last tool result, and the note follows as its own turn', async () => {
+  const call: LanguageModelV4Message = {
+    role: 'assistant',
+    content: [
+      { type: 'tool-call', toolCallId: 'c1', toolName: 'read_page', input: {} },
+    ],
+  }
+  const result: LanguageModelV4ToolResultPart = {
+    type: 'tool-result',
+    toolCallId: 'c1',
+    toolName: 'read_page',
+    output: { type: 'text', value: 'The page.' },
+  }
   expect(
-    await split(false, `Be kind.${CHANGES_EACH_REPLY}It is now 5 pm.`),
+    await lay(true, [
+      { role: 'system', content: system },
+      { role: 'user', content: [{ type: 'text', text: 'Read it' }] },
+      call,
+      { role: 'tool', content: [result] },
+    ]),
+  ).toEqual([
+    { role: 'system', content: 'Be kind.', providerOptions: CACHED },
+    { role: 'user', content: [{ type: 'text', text: 'Read it' }] },
+    call,
+    { role: 'tool', content: [{ ...result, providerOptions: CACHED }] },
+    { role: 'user', content: [note] },
+  ])
+})
+
+test('models without caching get the same layout, unmarked', async () => {
+  expect(
+    await lay(false, [
+      { role: 'system', content: system },
+      { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+    ]),
   ).toEqual([
     { role: 'system', content: 'Be kind.' },
-    { role: 'system', content: 'It is now 5 pm.' },
-    { role: 'user', content: [{ type: 'text', text: 'Hi' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Hi' }, note] },
+  ])
+})
+
+test('instructions with nothing that changes add no note', async () => {
+  expect(
+    await lay(true, [
+      { role: 'system', content: 'Be kind.' },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Look' },
+          { type: 'file', mediaType: 'image/png', data: { type: 'url', url: new URL('https://example.com/a.png') } },
+        ],
+      },
+    ]),
+  ).toEqual([
+    { role: 'system', content: 'Be kind.', providerOptions: CACHED },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'Look' },
+        {
+          type: 'file',
+          mediaType: 'image/png',
+          data: { type: 'url', url: new URL('https://example.com/a.png') },
+          providerOptions: CACHED,
+        },
+      ],
+    },
   ])
 })

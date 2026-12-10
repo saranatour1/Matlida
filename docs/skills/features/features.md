@@ -224,17 +224,18 @@ Last PR: [#170](https://github.com/saranatour1/Matlida/pull/170) KV query snapsh
 Paths: `convex/models/videos/` `src/components/video-part.tsx`
 Last PR: [#136](https://github.com/saranatour1/Matlida/pull/136) Land #134 and #135 on master: fewer subscriptions, sturdier frontend · changed 2026-10-22 · merged 2026-10-22
 
-- Videos: `convex/models/videos/functions.ts:start`, then `convex/models/videos/make.ts:make`. Pictures are the `generate_image` tool in `convex/models/threads/tools.ts`.
+- Videos: `convex/models/videos/functions.ts:start`, then `convex/models/videos/make.ts:make`, which starts the video at the gateway, and `check`, which checks on it every 20 seconds. Pictures and `/voice` clips are the `generate_image` and `generate_voice` tools in `convex/models/threads/tools.ts`.
+- Each assistant's model for `/image`, `/video` and `/voice`: `convex/lib/models.ts:MEDIA_MODELS`, picked in the prompt box (`src/components/model-menu.tsx`) once the message starts with one.
 
-## AI budget and usage
+## AI limits and usage
 
-A monthly AI budget per person, metered on every model call.
+AI spend per person, per 5 hours and per week, with a one-time credit, metered on every model call.
 
 Paths: `convex/lib/budget.ts` `convex/models/usage/`
 Last PR: [#121](https://github.com/saranatour1/Matlida/pull/121) Land #103–#119 on master · changed 2026-10-22 · merged 2026-10-22
 
-- Every model call goes through `convex/lib/budget.ts:budgetedModel` (chat) or `metered` (everything else). The cap: `AI_BUDGET_USD`, default in `BUDGET_USD`.
-- Spend per chat and per month: `convex/models/usage/functions.ts:forThread`, `budget`.
+- Every model call goes through `convex/lib/budget.ts:budgetedModel` (chat) or `metered` (everything else), on the rate limiter. The amounts: `AI_LIMIT_5H_USD`, `AI_LIMIT_WEEK_USD` and `AI_CREDIT_USD`, defaults in `LIMITS_USD`.
+- Spend per chat, and what's left of each limit: `convex/models/usage/functions.ts:forThread`, `budget`, shown in the Costs tab (`src/components/assistant-panel.tsx`).
 
 ## Platform
 

@@ -6,7 +6,6 @@ import authEmail from '@convex-dev/auth/components/email/convex.config.js'
 import authGithub from '@convex-dev/auth/components/github/convex.config.js'
 import authGoogle from '@convex-dev/auth/components/google/convex.config.js'
 import authPassword from '@convex-dev/auth/components/password/convex.config.js'
-import aiBudget from '@convex-dev/ai-budget/convex.config'
 import crons from '@convex-dev/crons/convex.config.js'
 import rateLimiter from '@convex-dev/rate-limiter/convex.config.js'
 import resend from '@convex-dev/resend/convex.config.js'
@@ -52,8 +51,12 @@ const app = defineApp({
     FLAGS_URL: v.optional(v.string()),
     /** Flags on for everyone on this deployment, as a comma list, like phone-calls on dev. Never set it on prod. */
     FLAGS_ON: v.optional(v.string()),
-    /** Each person's AI spend a month, in dollars. 12 when unset. */
-    AI_BUDGET_USD: v.optional(v.string()),
+    /** Each person's AI spend per 5 hours, in dollars. 5 when unset. */
+    AI_LIMIT_5H_USD: v.optional(v.string()),
+    /** Each person's AI spend per week, in dollars. 25 when unset. */
+    AI_LIMIT_WEEK_USD: v.optional(v.string()),
+    /** Each person's one-time credit, in dollars, spent once a limit runs out. 10 when unset. */
+    AI_CREDIT_USD: v.optional(v.string()),
   },
 })
 
@@ -62,7 +65,6 @@ app.use(spectrum)
 app.use(photon)
 app.use(resend)
 app.use(rateLimiter)
-app.use(aiBudget)
 app.use(shopping)
 app.use(study)
 app.use(workflow)
