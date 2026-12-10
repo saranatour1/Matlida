@@ -92,19 +92,19 @@ export const BUILT_IN_COMMANDS = [
     name: 'image',
     description: 'Make a picture',
     markdown:
-      'Make the picture the user describes after /image with generate_image. Turn their words into a detailed prompt (subject, style, setting, light and mood), keeping anything they spelled out exactly, and pick the shape that suits it. If they gave nothing to go on, ask what to make in one short question. After it shows, offer one or two tweaks in a line.',
+      'Make the picture the user describes after /image with generate_image, once, unless they asked for several. Turn their words into a detailed prompt (subject, style, setting, light and mood), keeping anything they spelled out exactly, and pick the shape that suits it. If they gave nothing to go on, ask what to make in one short question. After it shows, offer one or two tweaks in a line.',
   },
   {
     name: 'video',
     description: 'Make a short video',
     markdown:
-      'Make the video the user describes after /video with generate_video. Turn their words into a detailed prompt (subject, action, camera movement, setting, light and mood), keeping anything they spelled out exactly, and pick wide or tall. If they gave nothing to go on, ask what to make in one short question. Say it takes a few minutes and shows up in the chat when it is ready.',
+      'Make the video the user describes after /video with generate_video, once. Turn their words into a detailed prompt (subject, action, camera movement, setting, light and mood), keeping anything they spelled out exactly, and pick wide or tall. If they gave nothing to go on, ask what to make in one short question. Say it takes a few minutes and shows up in the chat when it is ready.',
   },
   {
     name: 'voice',
     description: 'Read text aloud as an audio clip',
     markdown:
-      'Read aloud what the user wrote after /voice with generate_voice, word for word. If they asked you to write something first (a poem, a greeting, a summary), write it, then read that. If they gave nothing to go on, ask what to say in one short question. After the clip shows, say nothing more unless they asked a question.',
+      'Make one audio clip with generate_voice. If the user wrote the words to say after /voice, read them as written. If they asked for something you have to find or write first (the news, a poem, a summary), find or write it, then read that. If they gave nothing to go on, ask what to say in one short question. Call generate_voice once, then end the reply with one short line at most.',
   },
   {
     name: 'shop',
