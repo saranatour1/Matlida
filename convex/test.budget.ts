@@ -45,7 +45,7 @@ const unused = (cap: number) => ({
 export const budgetOf = () =>
   Promise.resolve({
     window: unused(5),
-    week: unused(25),
+    week: unused(10),
     credit: unused(10),
   })
 export const budgetMessage = () => null

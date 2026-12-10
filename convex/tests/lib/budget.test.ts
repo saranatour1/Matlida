@@ -44,23 +44,23 @@ const setup = async () => {
 test('calls come out of the 5-hour and weekly limits, then the one-time credit, then stop', async () => {
   const { spend, left } = await setup()
   expect(await spend(4)).toBe('ok')
-  expect(await left()).toEqual({ window: 1, week: 21, credit: 10 })
+  expect(await left()).toEqual({ window: 1, week: 6, credit: 10 })
 
   // $2 won't fit in the $1 left of the window, so the credit pays.
   expect(await spend(2)).toBe('ok')
-  expect(await left()).toEqual({ window: 1, week: 21, credit: 8 })
+  expect(await left()).toEqual({ window: 1, week: 6, credit: 8 })
 
-  // Nothing has $9 left: refused, with when to come back.
+  // Nothing has $9 left: refused until the week, the later of the two, starts over.
   expect(await spend(9)).toBe(
-    "You've used your AI limit ($5 per 5 hours, $25 a week) and your one-time $10 credit. You can carry on in 5 hours.",
+    "You've used your AI limit ($5 per 5 hours, $10 a week) and your one-time $10 credit. You can carry on in 3 days.",
   )
-  expect(await left()).toEqual({ window: 1, week: 21, credit: 8 })
+  expect(await left()).toEqual({ window: 1, week: 6, credit: 8 })
 })
 
 test('a call is charged what it cost, even past its estimate', async () => {
   const { spend, left } = await setup()
   expect(await spend(0.01, 4.5)).toBe('ok')
-  expect(await left()).toEqual({ window: 0.5, week: 20.5, credit: 10 })
+  expect(await left()).toEqual({ window: 0.5, week: 5.5, credit: 10 })
 })
 
 test('the 5-hour limit starts over, and the credit never does', async () => {
@@ -71,11 +71,11 @@ test('the 5-hour limit starts over, and the credit never does', async () => {
   expect(await spend(3)).toBe('ok')
   const after = await left()
   // `budgetOf` sends the window as last saved: the 3 dollars came out of a fresh one.
-  expect(after).toMatchObject({ window: 2, week: 18, credit: 7 })
+  expect(after).toMatchObject({ window: 2, week: 3, credit: 7 })
 })
 
 test('a background charge lands even when nothing has room', async () => {
   const { t, userId, left } = await setup()
   await t.run((ctx) => chargeSpent(ctx, userId, 30))
-  expect(await left()).toMatchObject({ window: -25, week: -5 })
+  expect(await left()).toMatchObject({ window: -25, week: -20 })
 })

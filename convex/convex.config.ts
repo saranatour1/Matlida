@@ -53,7 +53,7 @@ const app = defineApp({
     FLAGS_ON: v.optional(v.string()),
     /** Each person's AI spend per 5 hours, in dollars. 5 when unset. */
     AI_LIMIT_5H_USD: v.optional(v.string()),
-    /** Each person's AI spend per week, in dollars. 25 when unset. */
+    /** Each person's AI spend per week, in dollars. 10 when unset. */
     AI_LIMIT_WEEK_USD: v.optional(v.string()),
     /** Each person's one-time credit, in dollars, spent once a limit runs out. 10 when unset. */
     AI_CREDIT_USD: v.optional(v.string()),

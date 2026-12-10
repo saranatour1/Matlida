@@ -11,11 +11,11 @@ import type { ActionCtx, Id, MutationCtx, QueryCtx } from './ctx'
 /**
  * Each person's AI spend, in dollars: per 5 hours, per week, and a one-time
  * credit used only once a window has run out. Each comes from the deployment
- * (`AI_LIMIT_5H_USD`, `AI_LIMIT_WEEK_USD`, `AI_CREDIT_USD`), else 5, 25 and 10.
+ * (`AI_LIMIT_5H_USD`, `AI_LIMIT_WEEK_USD`, `AI_CREDIT_USD`), else 5, 10 and 10.
  */
 export const LIMITS_USD = {
   window: Number(env.AI_LIMIT_5H_USD) || 5,
-  week: Number(env.AI_LIMIT_WEEK_USD) || 25,
+  week: Number(env.AI_LIMIT_WEEK_USD) || 10,
   credit: Number(env.AI_CREDIT_USD) || 10,
 }
 
