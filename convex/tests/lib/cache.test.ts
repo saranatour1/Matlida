@@ -35,7 +35,7 @@ test('the first step marks the instructions and the message being answered, and 
   ])
 })
 
-test('a later step marks the last tool result, and the note follows as its own turn', async () => {
+test('a later step marks the last tool result, and the note stays with the message being answered', async () => {
   const call: LanguageModelV4Message = {
     role: 'assistant',
     content: [
@@ -57,11 +57,38 @@ test('a later step marks the last tool result, and the note follows as its own t
     ]),
   ).toEqual([
     { role: 'system', content: 'Be kind.', providerOptions: CACHED },
-    { role: 'user', content: [{ type: 'text', text: 'Read it' }] },
+    { role: 'user', content: [{ type: 'text', text: 'Read it' }, note] },
     call,
     { role: 'tool', content: [{ ...result, providerOptions: CACHED }] },
-    { role: 'user', content: [note] },
   ])
+})
+
+test('the prompt never ends on a note of its own after a tool result, so a command is not asked again', async () => {
+  // A /voice reply ran generate_voice every step when the command's
+  // instructions came after each result as a new user message.
+  const call: LanguageModelV4Message = {
+    role: 'assistant',
+    content: [
+      { type: 'tool-call', toolCallId: 'v1', toolName: 'generate_voice', input: {} },
+    ],
+  }
+  const laid = await lay(false, [
+    { role: 'system', content: `Be kind.${CHANGES_EACH_REPLY}Read it aloud with generate_voice.` },
+    { role: 'user', content: [{ type: 'text', text: '/voice hello' }] },
+    call,
+    {
+      role: 'tool',
+      content: [
+        {
+          type: 'tool-result',
+          toolCallId: 'v1',
+          toolName: 'generate_voice',
+          output: { type: 'json', value: { url: 'https://clip' } },
+        },
+      ],
+    },
+  ])
+  expect(laid?.map((m) => m.role)).toEqual(['system', 'user', 'assistant', 'tool'])
 })
 
 test('models without caching get the same layout, unmarked', async () => {
