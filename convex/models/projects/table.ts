@@ -14,6 +14,10 @@ export const projectsTable = defineTable({
   portrait: v.optional(vPortrait),
   /** The gateway model the lead runs on. Unset means the app's default. */
   model: v.optional(v.string()),
+  /** The models `/image`, `/video` and `/voice` use, from `MEDIA_MODELS`. Unset means each one's default. */
+  imageModel: v.optional(v.string()),
+  videoModel: v.optional(v.string()),
+  voiceModel: v.optional(v.string()),
   /** The lead's one thread: the app, Telegram, email and calls all talk there. */
   threadId: v.optional(v.string()),
   /** Bots the lead can hand work to with ask_bot. None until you add them. */

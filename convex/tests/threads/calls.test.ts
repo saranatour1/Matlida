@@ -24,7 +24,7 @@ vi.mock('../../lib/ai', async () => {
       content: [{ type: 'text', text: 'Sure, talk soon. Bye for now.' }],
     }),
     transcriptionModel: {},
-    speechModel: {},
+    speechModel: () => ({}),
     decisionModel: {},
     callDecisionModel: {},
   }

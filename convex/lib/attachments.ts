@@ -12,13 +12,38 @@ export const ATTACHABLE = 'image/*,application/pdf'
 export const attachable = (type?: string) =>
   !!type && (type.startsWith('image/') || type === 'application/pdf')
 
+/** Whether `part` is a picture: a file part with an image type, or an `image` part saved before those were deprecated. */
+const isPicture = (part: FilePart | ImagePart) =>
+  part.type === 'image' || part.mediaType.startsWith('image/')
+
 const noteFor = (part: FilePart | ImagePart): TextPart => ({
   type: 'text',
-  text:
-    part.type === 'file'
-      ? `[${part.filename ?? part.mediaType} attached earlier]`
-      : '[picture attached earlier]',
+  text: isPicture(part)
+    ? '[picture attached earlier]'
+    : `[${part.type === 'file' ? (part.filename ?? part.mediaType) : 'file'} attached earlier]`,
 })
+
+/**
+ * The message being answered, with any `image` part saved before they were
+ * deprecated sent as a `file` part, as the AI SDK now wants.
+ */
+export const imagesAsFiles = (message: ModelMessage): ModelMessage => {
+  if (message.role !== 'user' || typeof message.content === 'string') {
+    return message
+  }
+  return {
+    ...message,
+    content: message.content.map((part) =>
+      part.type === 'image'
+        ? {
+            type: 'file',
+            data: part.image,
+            mediaType: part.mediaType ?? 'image/*',
+          }
+        : part,
+    ),
+  }
+}
 
 /**
  * A message with its pictures and files left as notes. Older messages go to

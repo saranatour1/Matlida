@@ -1,4 +1,4 @@
-import { DateTime, IANAZone } from 'luxon'
+import { DateTime, Duration, IANAZone } from 'luxon'
 
 /**
  * Dates and times, through luxon, for the backend and the browser alike
@@ -30,3 +30,13 @@ export const localDayHour = (at: number, timeZone?: string) => {
 
 /** The IANA zone this browser or runtime is in. */
 export const localTimeZone = () => DateTime.local().zoneName
+
+/** A wait in words, rounded up: "20 minutes", "3 hours", "2 days". */
+export const waitInWords = (ms: number) => {
+  const wait = Duration.fromMillis(Math.max(ms, 60_000))
+  const minutes = Math.ceil(wait.as('minutes'))
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? '' : 's'}`
+  const hours = Math.ceil(wait.as('hours'))
+  if (hours < 48) return `${hours} hour${hours === 1 ? '' : 's'}`
+  return `${Math.ceil(wait.as('days'))} days`
+}

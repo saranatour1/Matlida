@@ -5,7 +5,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { PanelRightIcon } from 'lucide-react'
 import { BUILT_IN_COMMANDS } from '@convex/lib/commands'
 import { localTimeZone } from '@convex/lib/time'
-import { MODELS } from '@convex/lib/models'
+import { MODELS, isMediaKind } from '@convex/lib/models'
 import { api } from '~/lib/api'
 import { AssistantPanel } from '~/components/assistant-panel'
 import { BotAvatar, portraitOf } from '~/components/bot-avatar'
@@ -340,19 +340,28 @@ function ChatView({ project, bot, panel, draft }: ChatProps) {
                   },
                 )
               }}
-              tools={
-                <>
-                  <EffortMenu
-                    projectId={project._id}
-                    botId={bot?._id}
-                    effort={bot ? bot.effort : project.effort}
-                  />
+              tools={(command) =>
+                isMediaKind(command) ? (
                   <ModelMenu
                     projectId={project._id}
                     botId={bot?._id}
-                    model={bot ? bot.model : project.model}
+                    assistant={bot ?? project}
+                    kind={command}
                   />
-                </>
+                ) : (
+                  <>
+                    <EffortMenu
+                      projectId={project._id}
+                      botId={bot?._id}
+                      effort={bot ? bot.effort : project.effort}
+                    />
+                    <ModelMenu
+                      projectId={project._id}
+                      botId={bot?._id}
+                      assistant={bot ?? project}
+                    />
+                  </>
+                )
               }
             />
           )}

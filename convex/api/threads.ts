@@ -6,5 +6,6 @@ export const {
   main,
   setMembers,
   setModel,
+  setMediaModel,
   setEffort,
 } = threadsApi

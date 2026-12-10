@@ -11,6 +11,10 @@ export const botsTable = defineTable({
   instructions: v.string(),
   /** The gateway model it runs on. Unset means the app's default. */
   model: v.optional(v.string()),
+  /** The models `/image`, `/video` and `/voice` use, from `MEDIA_MODELS`. Unset means each one's default. */
+  imageModel: v.optional(v.string()),
+  videoModel: v.optional(v.string()),
+  voiceModel: v.optional(v.string()),
   /** The bot's one thread: the app, Telegram and calls all talk there. */
   threadId: v.optional(v.string()),
   /** Bots this one can hand work to with ask_bot. None until you add them. */

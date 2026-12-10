@@ -1,116 +1,233 @@
-import { AIBudget } from '@convex-dev/ai-budget'
+import { HOUR, RateLimiter } from '@convex-dev/rate-limiter'
 import { wrapLanguageModel } from 'ai'
 import { ConvexError } from 'convex/values'
 import { components } from '../_generated/api'
 import { env } from '../_generated/server'
 import { chatModel, languageModel } from './ai'
-import { MODELS } from './models'
+import { waitInWords } from './time'
+import type { LanguageModelV4StreamPart } from '@ai-sdk/provider'
 import type { ActionCtx, Id, MutationCtx, QueryCtx } from './ctx'
 
-/** Each person's AI spend a month, in dollars: `AI_BUDGET_USD` on the deployment, or 12. */
-export const BUDGET_USD = Number(env.AI_BUDGET_USD) || 12
-const NANOS = 1_000_000_000
-
 /**
- * Meters every gateway call per person and refuses one that would pass
- * their month's cap. The deployment's own ceiling is the gateway's spend
- * limit in the Convex dashboard.
+ * Each person's AI spend, in dollars: per 5 hours, per week, and a one-time
+ * credit used only once a window has run out. Each comes from the deployment
+ * (`AI_LIMIT_5H_USD`, `AI_LIMIT_WEEK_USD`, `AI_CREDIT_USD`), else 5, 25 and 10.
  */
-export const budget = new AIBudget(components.aiBudget, {
-  defaultModel: MODELS.chat,
-})
-
-/** Users given this isolate's cap already, so each costs one read. */
-const capped = new Set<string>()
-
-/** Gives `userId` the month's cap, once per isolate. Runs before their first metered call. */
-export const ensureBudget = async (
-  ctx: MutationCtx | ActionCtx,
-  userId: Id<'users'>,
-) => {
-  if (capped.has(userId)) return
-  const bucket = await budget.users.get(ctx, { userId })
-  if (bucket?.monthlySpendLimitNanos !== BUDGET_USD * NANOS) {
-    await budget.users.setLimits(ctx, {
-      userId,
-      monthlySpendLimitNanos: BUDGET_USD * NANOS,
-    })
-  }
-  capped.add(userId)
+export const LIMITS_USD = {
+  window: Number(env.AI_LIMIT_5H_USD) || 5,
+  week: Number(env.AI_LIMIT_WEEK_USD) || 25,
+  credit: Number(env.AI_CREDIT_USD) || 10,
 }
 
-/** A chat model for `userId`, metered and limit-checked: any id the gateway serves. */
+/** The limits count millionths of a dollar. */
+const MICROS = 1_000_000
+const DAY = 24 * HOUR
+
+/**
+ * Spend per person, keyed by user id. The credit is a window that never
+ * starts over. The deployment's own ceiling is the gateway spend limit in
+ * the Convex dashboard.
+ */
+const spend = new RateLimiter(components.rateLimiter, {
+  aiWindow: {
+    kind: 'fixed window',
+    rate: LIMITS_USD.window * MICROS,
+    period: 5 * HOUR,
+    start: 0,
+  },
+  /** Weeks start on Monday at midnight UTC: 1970 began on a Thursday. */
+  aiWeek: {
+    kind: 'fixed window',
+    rate: LIMITS_USD.week * MICROS,
+    period: 7 * DAY,
+    start: 4 * DAY,
+  },
+  aiCredit: {
+    kind: 'fixed window',
+    rate: LIMITS_USD.credit * MICROS,
+    period: 100 * 365 * DAY,
+    start: 0,
+  },
+})
+
+type RunCtx = MutationCtx | ActionCtx
+type Limit = 'aiWindow' | 'aiWeek' | 'aiCredit'
+
+/** What pays for a call: the 5-hour and weekly windows, or the one-time credit. */
+type Pool = 'windows' | 'credit'
+
+/**
+ * Where a call of about `estimate` dollars is paid from. Throws a
+ * `UsageLimit` error, with when there's room again, when nothing can pay.
+ */
+const poolFor = async (
+  ctx: RunCtx,
+  userId: Id<'users'>,
+  estimate: number,
+): Promise<Pool> => {
+  const count = Math.max(1, Math.round(estimate * MICROS))
+  // The limiter throws on a count past a whole limit, so a call bigger
+  // than one only needs that limit untouched.
+  const room = (name: Limit, cap: number) =>
+    spend.check(ctx, name, { key: userId, count: Math.min(count, cap * MICROS) })
+  const [window, week] = await Promise.all([
+    room('aiWindow', LIMITS_USD.window),
+    room('aiWeek', LIMITS_USD.week),
+  ])
+  if (window.ok && week.ok) return 'windows'
+  const credit = await room('aiCredit', LIMITS_USD.credit)
+  if (credit.ok) return 'credit'
+  throw new ConvexError({
+    kind: 'UsageLimit',
+    retryAfter: Math.max(
+      window.ok ? 0 : window.retryAfter,
+      week.ok ? 0 : week.retryAfter,
+    ),
+  })
+}
+
+/** Takes `cost` dollars from `pool`, even past what's left: the call already ran. */
+const charge = async (
+  ctx: RunCtx,
+  userId: Id<'users'>,
+  pool: Pool,
+  cost: number,
+) => {
+  const count = Math.round(cost * MICROS)
+  if (count <= 0) return
+  const names: Array<Limit> =
+    pool === 'credit' ? ['aiCredit'] : ['aiWindow', 'aiWeek']
+  await Promise.all(
+    names.map((name) =>
+      spend.limit(ctx, name, {
+        key: userId,
+        count,
+        reserve: true,
+      }),
+    ),
+  )
+}
+
+/** The gateway's own cost for a call, in dollars, from its provider metadata. */
+const costOf = (metadata: unknown) => {
+  const gateway = (
+    metadata as { convexGateway?: { cost?: unknown } } | undefined
+  )?.convexGateway
+  return typeof gateway?.cost === 'number' ? gateway.cost : 0
+}
+
+/**
+ * A chat model for `userId`, refused once their limits and credit are used
+ * up, and charged each step's cost when it finishes: any id the gateway serves.
+ */
 export const budgetedModel = (
   ctx: ActionCtx,
   userId: Id<'users'>,
   model: string,
-) => {
-  const tracked = budget.languageModel(ctx, { userId, model })
-  // The SDK's `LanguageModel` also admits a bare gateway id, which the component never returns.
-  if (typeof tracked === 'string') throw new Error('Expected a model object.')
-  return wrapLanguageModel({
-    model: tracked,
+) =>
+  wrapLanguageModel({
+    model: chatModel(model),
     middleware: {
+      specificationVersion: 'v4',
       wrapGenerate: async ({ doGenerate }) => {
-        await ensureBudget(ctx, userId)
-        return await doGenerate()
+        const pool = await poolFor(ctx, userId, 0)
+        const result = await doGenerate()
+        await charge(ctx, userId, pool, costOf(result.providerMetadata))
+        return result
       },
       wrapStream: async ({ doStream }) => {
-        await ensureBudget(ctx, userId)
-        return await doStream()
+        const pool = await poolFor(ctx, userId, 0)
+        const { stream, ...rest } = await doStream()
+        const charged = new TransformStream<
+          LanguageModelV4StreamPart,
+          LanguageModelV4StreamPart
+        >({
+          transform: async (part, controller) => {
+            if (part.type === 'finish') {
+              await charge(ctx, userId, pool, costOf(part.providerMetadata))
+            }
+            controller.enqueue(part)
+          },
+        })
+        return { ...rest, stream: stream.pipeThrough(charged) }
       },
     },
   })
-}
 
 /**
  * Runs `run`, one gateway call that isn't a chat model (a picture, a
- * transcription, a decision), under `userId`'s budget: `estimate` dollars are
- * held first, then it's charged at the `cost` it returns.
+ * transcription, a decision), under `userId`'s limits: refused unless about
+ * `estimate` dollars fit, then charged the `cost` it returns.
  */
 export const metered = async <T>(
-  ctx: ActionCtx,
+  ctx: RunCtx,
   {
     userId,
-    model,
     estimate,
   }: { userId: Id<'users'>; model: string; estimate: number },
   run: () => Promise<{ result: T; cost: number }>,
 ): Promise<T> => {
-  await ensureBudget(ctx, userId)
-  let result: T | undefined
-  await budget.meter(
-    ctx,
-    {
-      userId,
-      model,
-      messages: [],
-      estimatedCostNanos: Math.round(estimate * NANOS),
-    },
-    async () => {
-      const ran = await run()
-      result = ran.result
-      return { costNanos: Math.round(ran.cost * NANOS) }
-    },
-  )
-  return result as T
+  const pool = await poolFor(ctx, userId, estimate)
+  const { result, cost } = await run()
+  await charge(ctx, userId, pool, cost)
+  return result
 }
 
-/** What `userId` has spent this month, and their cap, in dollars. */
-export const budgetOf = async (ctx: QueryCtx, userId: Id<'users'>) => {
-  const bucket = await budget.users.get(ctx, { userId })
+/**
+ * Charges `cost` dollars for a call that already ran outside `metered`, like
+ * a video made in the background: from the windows while they have room,
+ * else the credit, else the windows anyway.
+ */
+export const chargeSpent = async (
+  ctx: RunCtx,
+  userId: Id<'users'>,
+  cost: number,
+) => {
+  const pool = await poolFor(ctx, userId, cost).catch(() => 'windows' as const)
+  await charge(ctx, userId, pool, cost)
+}
+
+/**
+ * One limit as last saved, in dollars: what was left at the start of window
+ * `ts`. The browser adds the windows that have passed since, so this query
+ * never reads the clock.
+ */
+const limitOf = async (
+  ctx: QueryCtx,
+  userId: Id<'users'>,
+  name: Limit,
+) => {
+  const { value, ts, config } = await spend.getValue(ctx, name, {
+    key: userId,
+  })
   return {
-    spent: (bucket?.spendThisMonthNanos ?? 0) / NANOS,
-    cap: BUDGET_USD,
+    value: value / MICROS,
+    ts,
+    cap: config.rate / MICROS,
+    period: config.period,
+    /** When the first window started: windows start over every `period` from it. */
+    start: (config.kind === 'fixed window' && config.start) || 0,
   }
 }
 
-/** The budget's refusal in the user's words, or null when `error` is something else. Looks inside wrapped errors. */
+/** `userId`'s 5-hour and weekly limits and one-time credit. */
+export const budgetOf = async (ctx: QueryCtx, userId: Id<'users'>) => {
+  const [window, week, credit] = await Promise.all([
+    limitOf(ctx, userId, 'aiWindow'),
+    limitOf(ctx, userId, 'aiWeek'),
+    limitOf(ctx, userId, 'aiCredit'),
+  ])
+  return { window, week, credit }
+}
+
+/** The limit's refusal in the user's words, or null when `error` is something else. Looks inside wrapped errors. */
 export const budgetMessage = (error: unknown): string | null => {
   if (error instanceof ConvexError) {
-    const data = error.data as { kind?: string } | undefined
-    if (data?.kind === 'AIBudgetLimit') {
-      return `You've used this month's AI budget ($${BUDGET_USD}). It starts over on the 1st.`
+    const data = error.data as
+      | { kind?: string; retryAfter?: number }
+      | undefined
+    if (data?.kind === 'UsageLimit') {
+      return `You've used your AI limit ($${LIMITS_USD.window} per 5 hours, $${LIMITS_USD.week} a week) and your one-time $${LIMITS_USD.credit} credit. You can carry on in ${waitInWords(data.retryAfter ?? 0)}.`
     }
   }
   if (error && typeof error === 'object') {

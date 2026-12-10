@@ -2,4 +2,4 @@
 
 import { videoMakeApi } from '../models/videos/make'
 
-export const { make } = videoMakeApi
+export const { make, check } = videoMakeApi

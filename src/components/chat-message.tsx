@@ -30,6 +30,7 @@ import { TimelinePart } from '~/components/timeline-part'
 import { TimerPart } from '~/components/timer-part'
 import { TodayPart } from '~/components/today-part'
 import { VideoPart } from '~/components/video-part'
+import { VoicePart } from '~/components/voice-part'
 import { WatchPart } from '~/components/watch-part'
 import { RunPlanPart } from '~/components/task-card'
 import {
@@ -357,6 +358,8 @@ function renderPart(
       return <StudyPart key={part.toolCallId} part={part} />
     case 'tool-generate_video':
       return <VideoPart key={part.toolCallId} part={part} />
+    case 'tool-generate_voice':
+      return <VoicePart key={part.toolCallId} part={part} />
     default:
       return null
   }

@@ -74,9 +74,7 @@ const attach = async (ctx: MutationCtx, files: Array<Attachment>) => {
     })
     attached.push({
       fileId,
-      part: mediaType.startsWith('image/')
-        ? { type: 'image' as const, image: new URL(url), mediaType }
-        : { type: 'file' as const, data: new URL(url), mediaType, filename },
+      part: { type: 'file' as const, data: new URL(url), mediaType, filename },
     })
   }
   return attached

@@ -23,7 +23,11 @@ type Events = {
     attachments: number
   }
   message_redone: { edited: boolean }
-  model_changed: { model: string; assistant: 'lead' | 'bot' }
+  model_changed: {
+    model: string
+    assistant: 'lead' | 'bot'
+    kind: 'chat' | 'image' | 'video' | 'voice'
+  }
   effort_changed: { effort: string; assistant: 'lead' | 'bot' }
   talk_started: { assistant: 'lead' | 'bot' }
   ring_answered: { kind: 'reminder' | 'check_in' }

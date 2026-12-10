@@ -6,26 +6,54 @@ import { modules, signedInAs } from '../../test.setup'
 import type * as Ai from 'ai'
 
 vi.mock('../../lib/budget', () => import('../../test.budget'))
-vi.mock('../../lib/ai', () => ({ videoModel: {} }))
-
-const made = vi.hoisted(() => ({ fail: false }))
+const made = vi.hoisted(() => ({
+  fail: false,
+  async: true,
+  checks: 0,
+  started: [] as Array<string>,
+}))
+const clip = {
+  type: 'base64' as const,
+  data: btoa('mp4'),
+  mediaType: 'video/mp4',
+}
+vi.mock('../../lib/ai', () => ({
+  videoModel: (id: string) => ({
+    modelId: id,
+    // Working on the first check, done on the second.
+    getStatus: () =>
+      Promise.resolve(
+        made.fail
+          ? { status: 'error', error: 'The prompt was blocked.' }
+          : { status: ++made.checks < 2 ? 'pending' : 'completed' },
+      ),
+    download: () =>
+      Promise.resolve({
+        videos: [clip],
+        providerMetadata: { convexGateway: { cost: 0.8 } },
+      }),
+  }),
+}))
 vi.mock('ai', async (original) => ({
   ...(await original<typeof Ai>()),
+  experimental_startVideo: vi.fn(({ model }: { model: { modelId: string } }) => {
+    made.started.push(model.modelId)
+    return made.async
+      ? Promise.resolve({ operation: 'op-1' })
+      : Promise.reject(
+          new Error('Asynchronous video generation is not configured.'),
+        )
+  }),
   experimental_generateVideo: vi.fn(() =>
-    made.fail
-      ? Promise.reject(new Error('The prompt was blocked.'))
-      : Promise.resolve({
-          video: {
-            uint8Array: new Uint8Array([1, 2, 3]),
-            mediaType: 'video/mp4',
-          },
-          providerMetadata: { convexGateway: { cost: 0.8 } },
-        }),
+    Promise.resolve({
+      video: { uint8Array: new Uint8Array([1, 2, 3]), mediaType: 'video/mp4' },
+      providerMetadata: { convexGateway: { cost: 0.5 } },
+    }),
   ),
 }))
 
 afterEach(() => {
-  made.fail = false
+  Object.assign(made, { fail: false, async: true, checks: 0, started: [] })
   vi.useRealTimers()
 })
 
@@ -48,10 +76,12 @@ const setup = async () => {
       threadId: 'thread-1',
       prompt: 'A fox in the snow',
       shape: 'wide',
+      model: 'google/veo-3.1',
     })
-  // A minute at a time, so the video is made long before the give-up.
+  // Ten seconds at a time: time also moves on while an action runs, so this
+  // leaves the start and both checks long before the 20-minute give-up.
   const run = () =>
-    t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(60_000))
+    t.finishAllScheduledFunctions(() => vi.advanceTimersByTime(10_000), 200)
   return { t, asAda, asBob: await signedInAs(t, bob), start, run }
 }
 
@@ -69,7 +99,21 @@ test('a video works in the background, then lands in storage for its owner only'
   expect(video?.url).toMatch(/^https?:/)
   expect(await asBob.query(api.api.videos.get, { id })).toBeNull()
   expect(await t.run((ctx) => ctx.db.query('usage').take(10))).toMatchObject([
-    { kind: 'media', label: 'Video', aiCost: 0.8 },
+    { kind: 'media', label: 'Video', model: 'google/veo-3.1', aiCost: 0.8 },
+  ])
+  expect(made).toMatchObject({ started: ['google/veo-3.1'], checks: 2 })
+})
+
+test('where the gateway cannot start videos in the background, it waits for one', async () => {
+  const { t, asAda, start, run } = await setup()
+  made.async = false
+  const id = await start()
+  await run()
+  expect(await asAda.query(api.api.videos.get, { id })).toMatchObject({
+    status: 'done',
+  })
+  expect(await t.run((ctx) => ctx.db.query('usage').take(10))).toMatchObject([
+    { label: 'Video', aiCost: 0.5 },
   ])
 })
 

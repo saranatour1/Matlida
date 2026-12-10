@@ -21,13 +21,17 @@ export const transcriptionModel = convexGateway.transcriptionModel(
   MODELS.transcription,
 )
 
-/** Pictures for `generate_image`. */
-export const imageModel = convexGateway.imageModel(MODELS.image)
+/** Pictures for `generate_image`: the chat's pick, or the default. */
+export const imageModel = (id: string = MODELS.image) =>
+  convexGateway.imageModel(id)
 
-/** Clips for `generate_video`. */
-export const videoModel = convexGateway.videoModel(MODELS.video)
+/** Clips for `generate_video`: the chat's pick, or the default. */
+export const videoModel = (id: string = MODELS.video) =>
+  convexGateway.videoModel(id)
 
-export const speechModel = convexGateway.speechModel(MODELS.speech)
+/** Speech for calls and `generate_voice`. */
+export const speechModel = (id: string = MODELS.speech) =>
+  convexGateway.speechModel(id)
 
 /** Jev, through the gateway's decisions endpoint (alpha), for `decide`. */
 export const decisionModel: Experimental_DecisionModel =

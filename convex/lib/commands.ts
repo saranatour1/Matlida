@@ -101,6 +101,12 @@ export const BUILT_IN_COMMANDS = [
       'Make the video the user describes after /video with generate_video. Turn their words into a detailed prompt (subject, action, camera movement, setting, light and mood), keeping anything they spelled out exactly, and pick wide or tall. If they gave nothing to go on, ask what to make in one short question. Say it takes a few minutes and shows up in the chat when it is ready.',
   },
   {
+    name: 'voice',
+    description: 'Read text aloud as an audio clip',
+    markdown:
+      'Read aloud what the user wrote after /voice with generate_voice, word for word. If they asked you to write something first (a poem, a greeting, a summary), write it, then read that. If they gave nothing to go on, ask what to say in one short question. After the clip shows, say nothing more unless they asked a question.',
+  },
+  {
     name: 'shop',
     description: 'Find things to buy, and buy them',
     markdown:

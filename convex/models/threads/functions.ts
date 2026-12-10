@@ -9,7 +9,7 @@ import {
   authedQuery,
   zAuthedMutation,
 } from '../../lib/functions'
-import { MODEL_ID } from '../../lib/models'
+import { MODEL_ID, isMediaModel } from '../../lib/models'
 import { getBots } from '../bots/queries'
 import { getOwnedProject } from '../projects/queries'
 import { getMainThread } from './queries'
@@ -115,6 +115,25 @@ const setModel = zAuthedMutation({
   },
 })
 
+/** Picks the model an assistant makes pictures, videos or speech with. Null goes back to that kind's default. */
+const setMediaModel = zAuthedMutation({
+  args: {
+    projectId: zid('projects'),
+    botId: zid('bots').optional(),
+    kind: z.enum(['image', 'video', 'voice']),
+    model: z.string().max(80).nullable(),
+  },
+  handler: async (ctx, { projectId, botId, kind, model }) => {
+    if (model && !isMediaModel(kind, model)) {
+      throw new ConvexError(`Pick one of the listed ${kind} models.`)
+    }
+    const { bot } = await ownedAssistant(ctx, ctx.userId, projectId, botId)
+    const patch = { [`${kind}Model`]: model ?? undefined }
+    if (bot) await ctx.db.patch('bots', bot._id, patch)
+    else await ctx.db.patch('projects', projectId, patch)
+  },
+})
+
 /** Picks how hard an assistant's replies work from now on. Null goes back to medium. */
 const setEffort = zAuthedMutation({
   args: {
@@ -172,5 +191,6 @@ export const threadsApi = {
   main,
   setMembers,
   setModel,
+  setMediaModel,
   setEffort,
 }

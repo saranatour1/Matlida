@@ -298,6 +298,7 @@ const CARD_TOOLS = new Set([
   'setup_news',
   'generate_image',
   'generate_video',
+  'generate_voice',
   'problem_check',
 ])
 

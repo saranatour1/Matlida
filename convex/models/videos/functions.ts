@@ -6,8 +6,8 @@ import { videosTable } from './table'
 
 const { shape: vShape } = videosTable.validator.fields
 
-/** Past the 10-minute action limit, so a video still working by then lost its action. */
-const GIVE_UP_MS = 12 * 60_000
+/** Videos take a few minutes. One still working after 20 has stalled. */
+const GIVE_UP_MS = 20 * 60_000
 
 /** The video and its file's URL, for its card. Null unless you own its workspace. */
 const get = authedQuery({
@@ -29,15 +29,19 @@ const start = internalMutation({
     threadId: v.string(),
     prompt: v.string(),
     shape: vShape,
+    /** The gateway model, from `MEDIA_MODELS.video`. */
+    model: v.string(),
   },
   returns: v.id('videos'),
-  handler: async (ctx, video) => {
+  handler: async (ctx, { model, ...video }) => {
     const project = await ctx.db.get('projects', video.projectId)
     if (!project) throw new Error('No such workspace.')
     const id = await ctx.db.insert('videos', { ...video, status: 'working' })
     await ctx.scheduler.runAfter(0, internal.api.videoMake.make, {
       id,
       userId: project.ownerId,
+      model,
+      deadline: Date.now() + GIVE_UP_MS,
       ...video,
     })
     await ctx.scheduler.runAfter(GIVE_UP_MS, internal.api.videos.finish, {

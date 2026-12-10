@@ -1,8 +1,8 @@
 import { createTool } from '@convex-dev/agent'
-import { generateImage, generateText } from 'ai'
+import { generateImage, generateSpeech, generateText } from 'ai'
 import { z } from 'zod'
 import { internal } from '../../_generated/api'
-import { decisionModel, imageModel } from '../../lib/ai'
+import { decisionModel, imageModel, speechModel } from '../../lib/ai'
 import { budgetedModel, metered } from '../../lib/budget'
 import { searchConvexDocs } from '../../lib/convexDocs'
 import {
@@ -12,7 +12,7 @@ import {
   recentTurns,
   whoShouldHandle,
 } from '../../lib/decide'
-import { MODELS } from '../../lib/models'
+import { MODELS, mediaModelFor, voiceOf } from '../../lib/models'
 import { fetchNews } from '../../lib/news'
 import { FLAGS, flagOn } from '../../lib/flags'
 import { rateLimiter } from '../../lib/limits'
@@ -26,6 +26,7 @@ import { shoppingTools } from './shopping'
 import { studyTools } from './study'
 import type { ToolCtx } from '@convex-dev/agent'
 import type { LanguageModelUsage, ProviderMetadata } from 'ai'
+import type { MediaPicks } from '../../lib/models'
 import type { Doc } from '../../lib/ctx'
 
 const vSteps = z
@@ -45,7 +46,11 @@ const IMAGE_SIZES = {
 const POST_LIMITS = { linkedin: 3000, x: 280, reddit: 40_000, discord: 2000 }
 
 /** Tools every assistant (`from`) gets: the web, plans saved to the Library, and reminders. */
-export const assistantTools = (project: Doc<'projects'>, from: string) => {
+export const assistantTools = (
+  project: Doc<'projects'>,
+  from: string,
+  picks: MediaPicks = project,
+) => {
   /** One Jev call under the owner's budget, without its cost in the tool's answer. */
   const judged = <T extends { cost: number }>(
     ctx: ToolCtx,
@@ -183,12 +188,13 @@ export const assistantTools = (project: Doc<'projects'>, from: string) => {
         shape: z.enum(['square', 'wide', 'tall']).default('square'),
       }),
       execute: async (ctx, { prompt, shape }, { abortSignal }) => {
+        const model = mediaModelFor('image', picks)
         const { image, usage, providerMetadata } = await metered(
           ctx,
-          { userId: project.ownerId, model: MODELS.image, estimate: 0.08 },
+          { userId: project.ownerId, model, estimate: 0.08 },
           async () => {
             const made = await generateImage({
-              model: imageModel,
+              model: imageModel(model),
               prompt,
               size: IMAGE_SIZES[shape],
               abortSignal,
@@ -211,7 +217,7 @@ export const assistantTools = (project: Doc<'projects'>, from: string) => {
             threadId: ctx.threadId,
             kind: 'media',
             label: 'Picture',
-            model: MODELS.image,
+            model,
             aiCost: gatewayCost(providerMetadata),
             inputTokens: usage.inputTokens ?? 0,
             outputTokens: usage.outputTokens ?? 0,
@@ -231,9 +237,56 @@ export const assistantTools = (project: Doc<'projects'>, from: string) => {
         if (!ctx.threadId) throw new Error('Videos need a chat.')
         const videoId: string = await ctx.runMutation(
           internal.api.videos.start,
-          { projectId: project._id, threadId: ctx.threadId, ...video },
+          {
+            projectId: project._id,
+            threadId: ctx.threadId,
+            model: mediaModelFor('video', picks),
+            ...video,
+          },
         )
         return { videoId, prompt: video.prompt }
+      },
+    }),
+    generate_voice: createTool({
+      description:
+        'Read text aloud as an audio clip. It is saved in the workspace and plays in the chat. Pass the exact words to say.',
+      inputSchema: z.object({ text: z.string().min(1).max(4000) }),
+      execute: async (ctx, { text }, { abortSignal }) => {
+        const model = mediaModelFor('voice', picks)
+        const { audio, providerMetadata } = await metered(
+          ctx,
+          { userId: project.ownerId, model, estimate: 0.02 },
+          async () => {
+            const spoken = await generateSpeech({
+              model: speechModel(model),
+              text,
+              voice: voiceOf(model, from),
+              abortSignal,
+            })
+            return {
+              result: spoken,
+              cost: gatewayCost(spoken.providerMetadata),
+            }
+          },
+        )
+        const storageId = await ctx.storage.store(
+          new Blob([new Uint8Array(audio.uint8Array)], {
+            type: audio.mediaType,
+          }),
+        )
+        if (ctx.threadId) {
+          await ctx.runMutation(internal.api.usage.record, {
+            projectId: project._id,
+            threadId: ctx.threadId,
+            kind: 'media',
+            label: 'Voice',
+            model,
+            aiCost: gatewayCost(providerMetadata),
+            inputTokens: 0,
+            outputTokens: 0,
+          })
+        }
+        return { url: await ctx.storage.getUrl(storageId), storageId, text }
       },
     }),
     research: createTool({
