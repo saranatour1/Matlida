@@ -24,9 +24,14 @@ import {
 } from '../../lib/functions'
 import schema from '../../schema'
 import { findCommand, resolveCommand } from '../commands/queries'
-import { MAX_FILES, MAX_FILE_BYTES, attachable } from '../../lib/attachments'
+import {
+  MAX_FILES,
+  MAX_FILE_BYTES,
+  MAX_PDF_BYTES,
+  attachable,
+} from '../../lib/attachments'
 import { getOwnedProject } from '../projects/queries'
-import { MODELS } from '../../lib/models'
+import { MODELS, pictureRefusal } from '../../lib/models'
 import { gatewayCost } from '../usage/functions'
 import { isTimeZone } from '../../lib/time'
 import { ensureMainThread } from './functions'
@@ -46,12 +51,21 @@ type Attachment = {
   mediaType: string
 }
 
-/** Checks uploaded files and registers them with the agent component, returning their message parts and file ids. */
-const attach = async (ctx: MutationCtx, files: Array<Attachment>) => {
+/**
+ * Checks uploaded files and registers them with the agent component,
+ * returning their message parts and file ids. Pictures are refused when the
+ * assistant's `model` reads text only.
+ */
+const attach = async (
+  ctx: MutationCtx,
+  files: Array<Attachment>,
+  model: string | undefined,
+) => {
   if (files.length > MAX_FILES) {
     throw new ConvexError(`Attach at most ${MAX_FILES} files.`)
   }
   const attached = []
+  let pdfBytes = 0
   for (const { storageId, filename, mediaType: declared } of files) {
     const file = await ctx.db.system.get('_storage', storageId)
     const url = await ctx.storage.getUrl(storageId)
@@ -65,6 +79,14 @@ const attach = async (ctx: MutationCtx, files: Array<Attachment>) => {
     }
     if (file.size > MAX_FILE_BYTES) {
       throw new ConvexError('Attachments can be at most 10 MB.')
+    }
+    const refusal = mediaType.startsWith('image/') && pictureRefusal(model)
+    if (refusal) throw new ConvexError(refusal)
+    if (mediaType === 'application/pdf') pdfBytes += file.size
+    if (pdfBytes > MAX_PDF_BYTES) {
+      throw new ConvexError(
+        'PDFs in one message can be at most 10 MB together.',
+      )
     }
     const { fileId } = await ctx.runMutation(components.agent.files.addFile, {
       storageId,
@@ -107,7 +129,7 @@ export const postMessage = async (
   }
   const command = await findCommand(ctx, projectId, prompt)
   const id = await ensureMainThread(ctx, project, bot)
-  const attached = await attach(ctx, files)
+  const attached = await attach(ctx, files, bot ? bot.model : project.model)
   const { messageId } = await saveMessage(
     ctx,
     components.agent,
@@ -458,8 +480,19 @@ const redo = zAuthedMutation({
     if (page[0]?.status === 'pending') {
       throw new ConvexError('Wait for the reply to finish first.')
     }
+    const { content } = message.message
+    // The model may have changed since the message was sent with a picture.
+    const picture =
+      typeof content !== 'string' &&
+      content.some(
+        (part) =>
+          part.type === 'image' ||
+          (part.type === 'file' && !!part.mediaType?.startsWith('image/')),
+      )
+    const { bot, project } = found
+    const refusal = picture && pictureRefusal(bot ? bot.model : project.model)
+    if (refusal) throw new ConvexError(refusal)
     if (prompt !== undefined) {
-      const { content } = message.message
       await ctx.runMutation(components.agent.messages.updateMessage, {
         messageId,
         patch: {

@@ -137,3 +137,69 @@ test('only the message being answered sends its attachments', async () => {
     'Thanks',
   ])
 })
+
+test('a text-only model refuses pictures, also on redo, and still takes PDFs', async () => {
+  const { t, asAda, projectId, store } = await setup()
+  const picture = async () => ({
+    storageId: await store('image/png'),
+    filename: 'cat.png',
+    mediaType: 'image/png',
+  })
+  // Sent and answered while the model could see it, then the model changes.
+  vi.useFakeTimers()
+  const threadId = await asAda.mutation(api.api.chat.sendMessage, {
+    projectId,
+    prompt: 'What is this?',
+    files: [await picture()],
+  })
+  vi.runAllTimers()
+  vi.useRealTimers()
+  await t.finishInProgressScheduledFunctions()
+  await asAda.mutation(api.api.threads.setModel, {
+    projectId,
+    model: 'deepseek/deepseek-v3.2',
+  })
+  const refused = "DeepSeek V3.2 can't see pictures."
+  await expect(
+    asAda.mutation(api.api.chat.sendMessage, {
+      projectId,
+      prompt: 'And this?',
+      files: [await picture()],
+    }),
+  ).rejects.toThrow(refused)
+  const { page } = await asAda.query(api.api.chat.listMessages, {
+    threadId,
+    paginationOpts: { numItems: 10, cursor: null },
+  })
+  const question = page.find((m) => m.role === 'user')
+  await expect(
+    asAda.mutation(api.api.chat.redo, { threadId, messageId: question!.id }),
+  ).rejects.toThrow(refused)
+  await asAda.mutation(api.api.chat.sendMessage, {
+    projectId,
+    prompt: 'Read this',
+    files: [
+      {
+        storageId: await store('application/pdf'),
+        filename: 'menu.pdf',
+        mediaType: 'application/pdf',
+      },
+    ],
+  })
+})
+
+test('PDFs in one message are at most 10 MB together', async () => {
+  const { asAda, projectId, store } = await setup()
+  const pdf = async () => ({
+    storageId: await store('application/pdf', 6 * 1024 * 1024),
+    filename: 'f.pdf',
+    mediaType: 'application/pdf',
+  })
+  await expect(
+    asAda.mutation(api.api.chat.sendMessage, {
+      projectId,
+      prompt: 'Read these',
+      files: [await pdf(), await pdf()],
+    }),
+  ).rejects.toThrow('PDFs in one message can be at most 10 MB together.')
+})

@@ -71,7 +71,7 @@ Every model call goes through the Convex AI gateway. Matilda holds no provider k
 
 ### Chat models in the model menu
 
-`convex/lib/models.ts:CHAT_MODELS` is what the menu offers. Any other id the gateway serves can be typed in (`convex/lib/ai.ts:chatModel`), and `isListedModel` says whether an id is on the menu.
+`convex/lib/models.ts:CHAT_MODELS` is what the menu offers. Any other id the gateway serves can be typed in (`convex/lib/ai.ts:chatModel`), and `isListedModel` says whether an id is on the menu. A model marked `pictures: false` reads text only: the gateway answers `No endpoints found that support image input` if it gets a picture, so `pictureRefusal` refuses pictures before the reply. A model typed in by hand is assumed to see pictures.
 
 | Model id                     | Name                          |
 | ---------------------------- | ----------------------------- |
@@ -82,7 +82,7 @@ Every model call goes through the Convex AI gateway. Matilda holds no provider k
 | `openai/gpt-5-mini`          | GPT-5 mini                    |
 | `google/gemini-2.5-pro`      | Gemini 2.5 Pro                |
 | `google/gemini-2.5-flash`    | Gemini 2.5 Flash              |
-| `deepseek/deepseek-v3.2`     | DeepSeek V3.2                 |
+| `deepseek/deepseek-v3.2`     | DeepSeek V3.2 (text only)     |
 | `x-ai/grok-4.7`              | Grok 4.7                      |
 | `meta/muse-spark-1.3`        | Muse Spark 1.3                |
 

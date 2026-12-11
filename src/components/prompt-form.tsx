@@ -63,6 +63,7 @@ export function PromptForm({
   onTalk,
   onStop,
   tools,
+  pictureRefusal,
 }: {
   /** What the box starts with, ready to finish and send. */
   defaultValue?: string
@@ -79,6 +80,8 @@ export function PromptForm({
   onTalk?: () => void
   /** Shown next to the send button, like the model menu, for the command the message runs. */
   tools?: (command?: string) => React.ReactNode
+  /** Why pictures can't be attached, when the assistant's model reads text only. */
+  pictureRefusal?: string
 }) {
   const textarea = React.useRef<HTMLTextAreaElement>(null)
   const picker = React.useRef<HTMLInputElement>(null)
@@ -100,6 +103,10 @@ export function PromptForm({
       }
       if (file.size > MAX_FILE_BYTES) {
         setError(`${file.name} is over 10 MB.`)
+        continue
+      }
+      if (pictureRefusal && file.type.startsWith('image/')) {
+        setError(pictureRefusal)
         continue
       }
       const key = crypto.randomUUID()
@@ -355,8 +362,10 @@ export function PromptForm({
             type="button"
             size="icon-sm"
             variant="ghost"
-            aria-label="Attach pictures or PDFs"
-            title="Attach pictures or PDFs"
+            aria-label={
+              pictureRefusal ? 'Attach PDFs' : 'Attach pictures or PDFs'
+            }
+            title={pictureRefusal ? 'Attach PDFs' : 'Attach pictures or PDFs'}
             onClick={() => picker.current?.click()}
           >
             <PaperclipIcon />
@@ -365,7 +374,7 @@ export function PromptForm({
             ref={picker}
             type="file"
             multiple
-            accept={ATTACHABLE}
+            accept={pictureRefusal ? 'application/pdf' : ATTACHABLE}
             hidden
             onChange={(event) => {
               attach([...(event.target.files ?? [])])

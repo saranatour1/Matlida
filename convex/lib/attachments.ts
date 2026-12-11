@@ -4,6 +4,12 @@ import type { FilePart, ImagePart, ModelMessage, TextPart } from 'ai'
 export const MAX_FILES = 5
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
 export const ATTACHABLE = 'image/*,application/pdf'
+/**
+ * PDFs in one message, together. Pictures go to the gateway by URL, but each
+ * PDF is downloaded and sent inline on every step of the reply, so more than
+ * one PDF's worth runs the reply past the 64 MB a Convex action gets.
+ */
+export const MAX_PDF_BYTES = MAX_FILE_BYTES
 
 /**
  * Pictures and PDFs only. They're also never markdown or audio, which the

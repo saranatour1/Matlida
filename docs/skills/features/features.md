@@ -56,7 +56,7 @@ Last PR: [#170](https://github.com/saranatour1/Matlida/pull/170) KV query snapsh
 - The agent for one reply (model, budget, instructions, tools): `convex/models/threads/lead.ts:createAgent`.
 - The list of tools every assistant gets: `convex/models/threads/tools.ts:assistantTools`. A new tool goes here, or in the topic's file next to it.
 - Models offered, and which model does each job: `convex/lib/models.ts:MODELS`, `CHAT_MODELS`, `JOBS`. Per-chat model and effort: `convex/models/threads/functions.ts:setModel`, `setEffort`.
-- Which attachments a model can take: `convex/lib/attachments.ts:attachable`.
+- Which attachments a model can take: `convex/lib/attachments.ts:attachable`, and `MAX_PDF_BYTES` for PDFs together. A model that reads text only (`pictures: false` in `CHAT_MODELS`) refuses pictures on send and redo, and the prompt box offers only PDFs: `convex/lib/models.ts:pictureRefusal`.
 
 ## Voice and calls
 
