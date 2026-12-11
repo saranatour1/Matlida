@@ -13,6 +13,7 @@ import {
   ATTACHABLE,
   MAX_FILES,
   MAX_FILE_BYTES,
+  MAX_PDF_BYTES,
   attachable,
 } from '@convex/lib/attachments'
 
@@ -48,6 +49,7 @@ type Attaching = {
   key: string
   filename: string
   mediaType: string
+  size: number
   /** A local preview of a picture. */
   preview?: string
   storageId?: Id<'_storage'>
@@ -89,9 +91,18 @@ export function PromptForm({
   const [files, setFiles] = React.useState<Array<Attaching>>([])
   const [error, setError] = React.useState<string>()
   const uploading = files.some((f) => !f.storageId)
+  /** A picture attached before the chat moved to a model that can't see it. */
+  const refused =
+    pictureRefusal && files.some((f) => f.mediaType.startsWith('image/'))
+      ? pictureRefusal
+      : undefined
   /** Starts uploading picked, pasted or dropped files, keeping to the limits. */
   const attach = (picked: Array<File>) => {
     setError(undefined)
+    let pdfBytes = files.reduce(
+      (sum, f) => (f.mediaType === 'application/pdf' ? sum + f.size : sum),
+      0,
+    )
     for (const [i, file] of picked.entries()) {
       if (files.length + i >= MAX_FILES) {
         setError(`Attach at most ${MAX_FILES} files.`)
@@ -109,6 +120,13 @@ export function PromptForm({
         setError(pictureRefusal)
         continue
       }
+      if (file.type === 'application/pdf') {
+        if (pdfBytes + file.size > MAX_PDF_BYTES) {
+          setError('PDFs in one message can be at most 10 MB together.')
+          continue
+        }
+        pdfBytes += file.size
+      }
       const key = crypto.randomUUID()
       setFiles((all) => [
         ...all,
@@ -116,6 +134,7 @@ export function PromptForm({
           key,
           filename: file.name || 'pasted image',
           mediaType: file.type,
+          size: file.size,
           preview: file.type.startsWith('image/')
             ? URL.createObjectURL(file)
             : undefined,
@@ -308,7 +327,7 @@ export function PromptForm({
               !event.nativeEvent.isComposing
             ) {
               event.preventDefault()
-              if (!isBusy && !uploading) {
+              if (!isBusy && !uploading && !refused) {
                 event.currentTarget.form?.requestSubmit()
               }
             }
@@ -422,14 +441,16 @@ export function PromptForm({
               size="icon-sm"
               variant="default"
               aria-label="Send message"
-              disabled={isBusy || uploading}
+              disabled={isBusy || uploading || Boolean(refused)}
             >
               <ArrowUpIcon />
             </InputGroupButton>
           )}
         </InputGroupAddon>
       </InputGroup>
-      {error && <p className="mt-1 text-xs text-destructive">{error}</p>}
+      {(error ?? refused) && (
+        <p className="mt-1 text-xs text-destructive">{error ?? refused}</p>
+      )}
     </form>
   )
 }
