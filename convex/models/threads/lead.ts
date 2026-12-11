@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { defaultSettingsMiddleware, wrapLanguageModel } from 'ai'
 import { gatewayCost } from '../usage/functions'
 import { components, internal } from '../../_generated/api'
-import { imagesAsFiles, withoutAttachments } from '../../lib/attachments'
+import { forHistory, imagesAsFiles } from '../../lib/attachments'
 import { budgetedModel } from '../../lib/budget'
 import { CHANGES_EACH_REPLY, cachePrompt } from '../../lib/cache'
 import { GOODBYE_WORD } from '../../lib/decide'
@@ -305,9 +305,10 @@ export const createAgent = (
     // A call needs the last few things said, and reading less starts the reply sooner.
     contextOptions:
       options.via === 'voice' ? { recentMessages: CALL_HISTORY } : undefined,
-    // Only the message being answered sends its attachments; older ones are notes.
+    // Only the message being answered sends its attachments, and only this
+    // reply's steps send their reasoning: older messages go as `forHistory` has them.
     contextHandler: (_ctx, c) => [
-      ...[...c.search, ...c.recent, ...c.inputMessages].map(withoutAttachments),
+      ...[...c.search, ...c.recent, ...c.inputMessages].flatMap(forHistory),
       ...c.inputPrompt.map(imagesAsFiles),
       ...c.existingResponses,
     ],
