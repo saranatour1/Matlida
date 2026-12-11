@@ -5,7 +5,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { PanelRightIcon } from 'lucide-react'
 import { BUILT_IN_COMMANDS } from '@convex/lib/commands'
 import { localTimeZone } from '@convex/lib/time'
-import { MODELS, isMediaKind } from '@convex/lib/models'
+import { MODELS, isMediaKind, pictureRefusal } from '@convex/lib/models'
 import { api } from '~/lib/api'
 import { AssistantPanel } from '~/components/assistant-panel'
 import { BotAvatar, portraitOf } from '~/components/bot-avatar'
@@ -323,6 +323,7 @@ function ChatView({ project, bot, panel, draft }: ChatProps) {
               isBusy={isBusy}
               onStop={threadId ? () => void stop({ threadId }) : undefined}
               onSubmit={(prompt, files) => send({ prompt, files })}
+              pictureRefusal={pictureRefusal(bot ? bot.model : project.model)}
               commands={[
                 ...BUILT_IN_COMMANDS.filter(
                   (b) => !commands?.some((c) => c.name === b.name),

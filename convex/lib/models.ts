@@ -279,8 +279,13 @@ export const voiceOf = (model: string, name: string) => {
 export const isMediaKind = (command?: string): command is MediaKind =>
   command === 'image' || command === 'video' || command === 'voice'
 
-/** A chat model the app offers, as the menus show it. */
-export type ChatModel = { name: string; maker: string; note: string }
+/** A chat model the app offers, as the menus show it. `pictures: false` marks one that reads text only. */
+export type ChatModel = {
+  name: string
+  maker: string
+  note: string
+  pictures?: false
+}
 
 /**
  * Chat models the app offers, by gateway id, all served by the Convex AI
@@ -326,7 +331,8 @@ export const CHAT_MODELS = {
   'deepseek/deepseek-v3.2': {
     name: 'DeepSeek V3.2',
     maker: 'DeepSeek',
-    note: 'Open weights, good value.',
+    note: 'Open weights, good value. Reads text only.',
+    pictures: false,
   },
   'x-ai/grok-4.7': { name: 'Grok 4.7', maker: 'xAI', note: 'xAI’s latest.' },
   'meta/muse-spark-1.3': {
@@ -341,6 +347,20 @@ export type ChatModelId = keyof typeof CHAT_MODELS
 /** Whether `id` is one of the chat models the menus list. */
 export const isListedModel = (id: string | undefined): id is ChatModelId => {
   return id !== undefined && Object.hasOwn(CHAT_MODELS, id)
+}
+
+/**
+ * Why the chat model `id` can't take a picture, or undefined when it can.
+ * Only the listed models are known: one typed in by hand is assumed to see
+ * pictures, and the gateway refuses the reply if it doesn't.
+ */
+export const pictureRefusal = (id: string | undefined) => {
+  const model = id ?? MODELS.chat
+  if (!isListedModel(model)) return undefined
+  const listed: ChatModel = CHAT_MODELS[model]
+  return listed.pictures === false
+    ? `${listed.name} can't see pictures. Pick another model for this chat, or send it without the picture.`
+    : undefined
 }
 
 /** A gateway model id, `provider/model`, with an optional `~` for a rolling alias. */
