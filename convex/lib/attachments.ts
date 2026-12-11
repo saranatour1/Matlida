@@ -46,27 +46,31 @@ export const imagesAsFiles = (message: ModelMessage): ModelMessage => {
 }
 
 /**
- * A message with its pictures and files left as notes. Older messages go to
- * the model this way: each step of each reply would download and encode them
- * again, and a 10 MB PDF pushes a reply past the 64 MB a Convex action gets.
+ * An older message as the model reads it again: pictures and files left as
+ * notes, and the assistant's reasoning left out. Each step of each reply
+ * would download and encode attachments again, and a 10 MB PDF pushes a
+ * reply past the 64 MB a Convex action gets. Reasoning is needed back only
+ * within the reply that made it, and an earlier reply's was most of a long
+ * chat's request. An assistant message that only reasoned is left out.
  */
-export const withoutAttachments = (message: ModelMessage): ModelMessage => {
-  if (typeof message.content === 'string') return message
+export const forHistory = (message: ModelMessage): Array<ModelMessage> => {
+  if (typeof message.content === 'string') return [message]
   if (message.role === 'user') {
-    return {
-      ...message,
-      content: message.content.map((part) =>
-        part.type === 'text' ? part : noteFor(part),
-      ),
-    }
+    return [
+      {
+        ...message,
+        content: message.content.map((part) =>
+          part.type === 'text' ? part : noteFor(part),
+        ),
+      },
+    ]
   }
   if (message.role === 'assistant') {
-    return {
-      ...message,
-      content: message.content.map((part) =>
-        part.type === 'file' ? noteFor(part) : part,
-      ),
-    }
+    const content = message.content.flatMap((part) => {
+      if (part.type === 'reasoning') return []
+      return part.type === 'file' ? [noteFor(part)] : [part]
+    })
+    return content.length ? [{ ...message, content }] : []
   }
-  return message
+  return [message]
 }
